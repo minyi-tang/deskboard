@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var pageLoaded = false
     private var collecting = false
     private var triaging = false
+    private var loadedFonts = ""
 
     private let resources = Bundle.main.resourceURL!
     private let support = FileManager.default.homeDirectoryForCurrentUser
@@ -122,13 +123,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 guard let self = self else { return }
                 self.collecting = false
                 // Only hand the page something that parses as a JSON object.
-                guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any],
+                guard let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                       let json = String(data: data, encoding: .utf8) else {
                     self.note(["collectorFailed": Date().timeIntervalSince1970])
                     return
                 }
+                self.applyFonts((state["board"] as? [String: Any])?["fonts"] as? [String: Any])
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
             }
+        }
+    }
+
+    // The page can only read its own folder, so the user's font files (board.sans_font and
+    // board.serif_font in config.toml) are read here and handed over as data URLs. Runs again
+    // only when the paths change.
+    private func applyFonts(_ fonts: [String: Any]?) {
+        let types = ["ttf": "font/ttf", "otf": "font/otf", "woff": "font/woff", "woff2": "font/woff2"]
+        var urls: [String: String] = [:]
+        var key = ""
+        for kind in ["sans", "serif"] {
+            guard let path = fonts?[kind] as? String, !path.isEmpty else { continue }
+            key += kind + "=" + path + ";"
+            let file = URL(fileURLWithPath: path)
+            guard let type = types[file.pathExtension.lowercased()],
+                  let data = try? Data(contentsOf: file), data.count <= 8 * 1024 * 1024 else { continue }
+            urls[kind] = "data:\(type);base64,\(data.base64EncodedString())"
+        }
+        guard key != loadedFonts else { return }
+        loadedFonts = key
+        if let payload = try? JSONSerialization.data(withJSONObject: urls),
+           let json = String(data: payload, encoding: .utf8) {
+            web.evaluateJavaScript("window.setFonts(\(json))", completionHandler: nil)
         }
     }
 

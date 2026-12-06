@@ -9,6 +9,7 @@ config.example.toml in the repository root documents each setting.
 """
 
 import copy
+import os
 import re
 import tomllib
 
@@ -45,6 +46,8 @@ DEFAULTS = {
     "board": {
         "panels": list(PANELS),
         "accent": "#D97757",
+        "sans_font": "",
+        "serif_font": "",
     },
     "recall": {
         "window_days": 30.0,
@@ -53,6 +56,24 @@ DEFAULTS = {
 }
 
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+FONT_TYPES = (".ttf", ".otf", ".woff", ".woff2")
+FONT_MAX_BYTES = 8 * 1024 * 1024
+
+
+def font_file(value, name, warnings):
+    """A usable font path with ``~`` expanded, or "" with a warning saying why not."""
+    if not value:
+        return ""
+    path = os.path.expanduser(value)
+    if not path.lower().endswith(FONT_TYPES):
+        warnings.append("%s must be a .ttf, .otf, .woff or .woff2 file" % name)
+    elif not os.path.isfile(path):
+        warnings.append("%s: no file at %s" % (name, value))
+    elif os.path.getsize(path) > FONT_MAX_BYTES:
+        warnings.append("%s is larger than 8 MB" % name)
+    else:
+        return path
+    return ""
 
 
 def same_kind(value, default):
@@ -97,6 +118,8 @@ def validate(config, warnings):
     if not HEX_COLOR.match(board["accent"]):
         warnings.append("board.accent must look like #D97757; using the default")
         board["accent"] = DEFAULTS["board"]["accent"]
+    for key in ("sans_font", "serif_font"):
+        board[key] = font_file(board[key], "board." + key, warnings)
     for section, key in (
         ("claude_sessions", "scan_window_hours"),
         ("claude_sessions", "waiting_window_hours"),

@@ -38,7 +38,8 @@ Two rules hold the design together:
 1. The shell runs `python3 -m deskboard collect` every 20 seconds.
 2. `board.build_state` loads the config, calls each source, and ranks the results.
 3. The JSON it prints is handed to `window.render(state)` in the page.
-4. Separately, every 30 minutes, the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
+4. When `board.fonts` names font files, the shell reads them and calls `window.setFonts` with their contents as data URLs, once per change. The page itself can only read its own folder.
+5. Separately, every 30 minutes, the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
 
 Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`DESKBOARD_HOME` overrides it):
 
@@ -65,7 +66,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `canWait` | list or null | Items the agent judged not urgent |
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
 | `sources` | object | Which sources are connected: `agents`, `github`, `triage` |
-| `board` | object | `panels` to draw and the `accent` colour, from config |
+| `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `warnings` | list | Problems found in `config.toml` |
 
 A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).

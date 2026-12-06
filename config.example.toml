@@ -30,6 +30,9 @@ triage_ttl_hours = 2         # ignore a triage older than this
 # Panels to show. Remove a name to hide that panel.
 panels = ["needs_you", "agents", "today", "can_wait", "github"]
 accent = "#D97757"           # the "waiting on you" colour
+# Your own font files (.ttf, .otf, .woff, .woff2). Empty: the built-in fonts.
+sans_font = ""               # labels, lists and numbers
+serif_font = ""              # the headline and item titles
 
 [recall]
 window_days = 30             # how far back session search looks

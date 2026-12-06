@@ -83,6 +83,22 @@ See [agent.md](agent.md) for setup.
 |---|---|---|
 | `panels` | all five | Which of `needs_you`, `agents`, `today`, `can_wait`, `github` to draw |
 | `accent` | `#D97757` | The colour that means "waiting on you", as `#RRGGBB` |
+| `sans_font` | `""` | Path to a font file for labels, lists and numbers |
+| `serif_font` | `""` | Path to a font file for the headline and item titles |
+
+#### Fonts
+
+By default the board uses Source Serif 4 and DM Sans. To use fonts of your own, point `sans_font` and `serif_font` at font files on your Mac (`.ttf`, `.otf`, `.woff` or `.woff2`, up to 8 MB; a variable font gives every weight from one file):
+
+```toml
+[board]
+sans_font = "~/Fonts/MySans-Variable.ttf"
+serif_font = "~/Fonts/MySerif-Variable.ttf"
+```
+
+The Mac app reads the files where they are and hands them to the page; nothing is copied or uploaded. A path that does not work is ignored with a warning, and the built-in fonts are used.
+
+Only point these at fonts you have the right to use, and do not add font files to this repository unless their license allows redistribution. A font that ships inside another application is normally licensed for that application.
 
 ### `[recall]`
 
@@ -93,4 +109,4 @@ See [agent.md](agent.md) for setup.
 
 ## What is not configurable yet
 
-Refresh and triage intervals (20 seconds and 30 minutes, set in `app/main.swift`), panel order and size, and fonts. See ROADMAP.md.
+Refresh and triage intervals (20 seconds and 30 minutes, set in `app/main.swift`), and panel order and size. See ROADMAP.md.
