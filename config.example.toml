@@ -1,0 +1,36 @@
+# Deskboard settings. Copy to:
+#   ~/Library/Application Support/Deskboard/config.toml
+# and keep only the lines you want to change. Every value below is the default.
+# Check the result with:  python3 -m deskboard config
+
+[sources.claude_sessions]
+enabled = true
+projects_dir = "~/.claude/projects"
+scan_window_hours = 24       # only read logs touched this recently
+waiting_window_hours = 24    # a session waiting on you stays visible this long
+done_window_hours = 6        # a finished turn stays in "Ready to review" this long
+stale_running_hours = 2      # a tool call pending longer than this was abandoned
+quiet_after_seconds = 180    # flag a running session with no output for this long
+ignore_repos = []            # repository names whose sessions never show
+
+[sources.github]
+enabled = true
+refresh_seconds = 300        # call GitHub at most this often
+group_failing_above = 2      # more failing PRs than this become one line
+
+[agent]
+enabled = false              # true once Pi is signed in and has mail tools
+tools = "mcp__gmail__*,mcp__calendar__*"   # the only tools the agent may use
+model = ""                   # empty: Pi's default model
+bin = ""                     # empty: find pi on PATH, Homebrew or nvm
+timeout_seconds = 300
+triage_ttl_hours = 2         # ignore a triage older than this
+
+[board]
+# Panels to show. Remove a name to hide that panel.
+panels = ["needs_you", "agents", "today", "can_wait", "github"]
+accent = "#D97757"           # the "waiting on you" colour
+
+[recall]
+window_days = 30             # how far back session search looks
+limit = 8                    # most sessions returned

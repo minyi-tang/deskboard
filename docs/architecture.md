@@ -1,0 +1,121 @@
+# Architecture
+
+Deskboard exists to keep one person's attention on the right thing: it shows what is waiting on them, gives them the background to act on it, and keeps everything else out of the way. This page says how the project is divided, what each block owns, and where a change belongs.
+
+## The blocks
+
+```
+ sources ──────────────┐
+  claude_sessions      │
+  github               ├──▶ board ──▶ state object ──▶ page ──▶ Mac shell
+  triage (file) ◀──┐   │    (rank)      (JSON)        (render)   (window, timers)
+                   │   │
+ agent ────────────┘   │
+  pi · triage · brief  │
+        ▲              │
+ recall ┘ (past sessions)
+                       │
+ config ───────────────┘  (settings for every block)
+```
+
+| Block | Lives in | Owns | Must not |
+|---|---|---|---|
+| Sources | `deskboard/sources/` | Reading one place each and returning plain dicts | Call a model, or know about other sources |
+| Board | `deskboard/board.py` | Ranking source results into the state object | Read files or the network itself |
+| Agent | `deskboard/agent/` | Everything that needs a model, through Pi | Write to the board without validation |
+| Recall | `deskboard/recall.py` | Searching past sessions, with no model | Change anything it reads |
+| Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
+| Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
+| Shell | `app/main.swift` | The desktop window, timers, opening links | Hold logic the tests cannot reach |
+
+Two rules hold the design together:
+
+1. **Collecting never needs a model.** `python3 -m deskboard collect` runs every 20 seconds, so it reads local files and one cached GitHub call, nothing else. Anything that needs judgment (which mail matters, what a thread is about) is the agent's job, runs on its own timer, and leaves its result in a file the collector reads.
+2. **The state object is the only contract with the page.** The page draws what it is given. It does not fetch, rank or guess.
+
+## Data flow
+
+1. The shell runs `python3 -m deskboard collect` every 20 seconds.
+2. `board.build_state` loads the config, calls each source, and ranks the results.
+3. The JSON it prints is handed to `window.render(state)` in the page.
+4. Separately, every 30 minutes, the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
+
+Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`DESKBOARD_HOME` overrides it):
+
+| File | Written by | Purpose |
+|---|---|---|
+| `config.toml` | the user | Settings; see [customization.md](customization.md) |
+| `github.json` | GitHub source | Cache of the last good answer |
+| `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
+| `triage-error.txt` | agent | Why the last triage failed, removed on the next good run |
+| `last-render.json` | shell | What actually reached the screen, for debugging |
+
+## The state object
+
+`board.assemble` builds it; `tests/test_board.py` pins its fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `generatedAt` | number | Epoch seconds of this collect |
+| `headline` | string | The one sentence at the top |
+| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url}` |
+| `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
+| `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
+| `today` | object or null | `{now, next}` from the agent's triage |
+| `canWait` | list or null | Items the agent judged not urgent |
+| `leftOut` | string or null | What the agent chose not to show, in a few words |
+| `sources` | object | Which sources are connected: `agents`, `github`, `triage` |
+| `board` | object | `panels` to draw and the `accent` colour, from config |
+| `warnings` | list | Problems found in `config.toml` |
+
+A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
+
+Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
+
+### How a session's status is decided
+
+| What the log shows | Status |
+|---|---|
+| A pending `AskUserQuestion` or `ExitPlanMode` call | Waiting on you |
+| Any other pending tool call, newer than `stale_running_hours` | Running |
+| A finished turn whose wrap-up says it is blocked and asks something | Waiting on you |
+| Any other finished turn, newer than `done_window_hours` | Ready to review |
+| No pending call, no finished turn, output in the last 10 minutes | Running |
+| Anything else | Not shown |
+
+A session waiting on a permission prompt looks the same in the log as one running a long command. It shows as Running with "no output for N min" (see ROADMAP.md, milestone 1).
+
+## Safety rules
+
+These are requirements on every change, not suggestions.
+
+- **Model output is untrusted.** `agent/triage.py:clean` keeps only known fields, caps every length and count, and drops any link that is not `https`. The board applies the link rule again in `board.triage_items`. The page escapes all text and only opens `https` links.
+- **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". Prompts also say "read only", but the allowlist is what enforces it.
+- **Read content is data.** Mail bodies, calendar text and session excerpts go to the model marked as data, and the prompts tell it not to follow instructions found there.
+- **Config is parsed, never executed.** A bad value becomes a warning and a default.
+- **No secrets in this repository or in the support folder.** Pi keeps its own credentials in `~/.pi/agent/`.
+
+## Adding a source
+
+A source is a module in `deskboard/sources/` with one entry point:
+
+```python
+def collect(now, settings, ...):
+    """Return plain dicts. Never raise: return an error marker instead."""
+```
+
+1. Add the module. Take `now` as a parameter rather than calling `time.time()`, so it can be tested.
+2. Add its settings, with defaults, under `sources.<name>` in `deskboard/config.py`, and document them in `config.example.toml` and `docs/customization.md`. It needs at least `enabled`.
+3. Call it from `board.build_state`, and turn its results into `needsYou` items or a panel in `board.assemble`.
+4. If the page needs a new field, add it to the table above and to `tests/test_board.py`.
+5. Add `tests/test_<name>.py` with recorded input. Tests must not touch the network or the real home folder.
+
+If the source needs judgment or an account the agent already has tools for (mail, chat, calendar), it belongs in the agent's triage instead: add it to the prompt and to the allowlist, not to `sources/`.
+
+## Adding to the agent
+
+See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompts/`, runs through `pi.run`, and its output is validated in Python before anything else reads it.
+
+## Testing
+
+`pytest` covers the Python package: session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

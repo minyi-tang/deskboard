@@ -1,6 +1,6 @@
 // Deskboard: a borderless window that sits on the desktop, above the wallpaper and
 // desktop icons and below every normal window. It shows web/index.html and feeds it
-// the JSON printed by collector/collect.py every 20 seconds.
+// the JSON printed by `python3 -m deskboard collect` every 20 seconds.
 
 import Cocoa
 import WebKit
@@ -16,8 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var timer: Timer?
+    private var triageTimer: Timer?
     private var pageLoaded = false
     private var collecting = false
+    private var triaging = false
 
     private let resources = Bundle.main.resourceURL!
     private let support = FileManager.default.homeDirectoryForCurrentUser
@@ -51,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Deskboard")
         let menu = NSMenu()
         menu.addItem(withTitle: "Refresh Now", action: #selector(refresh), keyEquivalent: "r").target = self
+        menu.addItem(withTitle: "Run Triage Now", action: #selector(triage), keyEquivalent: "t").target = self
         toggleItem = menu.addItem(withTitle: "Hide Board", action: #selector(toggle), keyEquivalent: "h")
         toggleItem.target = self
         menu.addItem(.separator())
@@ -58,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem.menu = menu
 
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
+        triageTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.triage() }
+        triage()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -92,13 +97,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc private func refresh() {
         guard pageLoaded, !collecting else { return }
         collecting = true
-        let script = resources.appendingPathComponent("collector/collect.py").path
+        let workDir = resources
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", script]
+            process.arguments = ["python3", "-m", "deskboard", "collect"]
+            process.currentDirectoryURL = workDir
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
             process.environment = env
             let out = Pipe()
             process.standardOutput = out
@@ -121,6 +128,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     return
                 }
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
+            }
+        }
+    }
+
+    // Runs the Pi triage agent. The command exits at once unless [agent] is enabled in config.toml,
+    // so this does nothing until triage is switched on.
+    @objc private func triage() {
+        guard !triaging else { return }
+        triaging = true
+        let workDir = resources
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-m", "deskboard", "triage"]
+            process.currentDirectoryURL = workDir
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { process.waitUntilExit() }
+            DispatchQueue.main.async {
+                self?.triaging = false
+                self?.refresh()
             }
         }
     }

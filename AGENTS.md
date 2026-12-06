@@ -1,0 +1,24 @@
+# Repository Guidelines
+
+For coding agents working in this repository. People should read [CONTRIBUTING.md](CONTRIBUTING.md); everything there applies to you too.
+
+## Before writing code
+
+Read [docs/architecture.md](docs/architecture.md) to find the block your change belongs to, and [CONTRIBUTING.md](CONTRIBUTING.md) for the rules. Search open pull requests and issues for overlapping work.
+
+## Rules that are easy to break
+
+- `deskboard/` uses the standard library only. Do not add a dependency.
+- `python3 -m deskboard collect` never calls a model and never raises. It runs every 20 seconds.
+- Anything a model or remote service returns is validated in Python before the board shows it. Do not pass model output to the page, a shell command or a file path.
+- Pi always runs with a `--tools` allowlist. Never add a code path that runs it without one, and never add write tools to a default.
+- Tests do not touch the network, GitHub, Pi or the real home folder.
+- Do not read, print or commit anything from `~/.pi/agent/`, and do not put real mail, session text or repository names into tests or docs. Make up fixtures.
+
+## Checks
+
+Run `pre-commit run --files <changed-files>` and `pytest` before opening a pull request. For a change to `app/` or `web/`, run `./build.sh` and look at the result. Under `How it was checked` in the pull request, write what you ran and saw, and list anything you did not run.
+
+## Pull requests
+
+Title: `[Tag] What it does`, with a tag from CONTRIBUTING.md. Fill in the template's Motivation and Modifications. One change per pull request.

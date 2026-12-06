@@ -1,0 +1,168 @@
+"""The board: rank what the sources returned into one state object.
+
+``build_state`` is the only place the sources meet. Its output is the contract
+with the page (web/index.html), documented in docs/architecture.md under
+"The state object". Change a field here and the page, the docs and the tests
+change with it.
+"""
+
+import time
+
+from deskboard import paths
+from deskboard.sources import claude_sessions, github
+from deskboard.sources import triage as triage_source
+from deskboard.text import clip, count_word, https, minutes
+
+FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
+
+
+def agent_items(agents, now):
+    items = []
+    for s in agents["waiting"]:
+        where = "Claude in %s" % s["repo"] if s.get("repo") else "A Claude session"
+        paused = minutes(now - s.get("since", now))
+        items.append(
+            {
+                "source": "agent",
+                "blocking": True,
+                "title": s["ask"],
+                "detail": "%s (%s) has been paused for %s." % (where, s["title"], paused),
+                "action": "Open" if s.get("url") else None,
+                "url": s.get("url"),
+            }
+        )
+    return items
+
+
+def triage_items(triage):
+    items = []
+    for entry in (triage or {}).get("needsYou") or []:
+        if isinstance(entry, dict) and entry.get("title"):
+            url = https(entry.get("url"))
+            items.append(
+                {
+                    "source": str(entry.get("source", "mail")).lower(),
+                    "blocking": False,
+                    "title": clip(entry["title"], 90),
+                    "detail": clip(entry.get("detail"), 160),
+                    "action": entry.get("action") if url else None,
+                    "url": url,
+                }
+            )
+    return items
+
+
+def github_item(title, detail, action, url):
+    return {
+        "source": "github",
+        "blocking": False,
+        "title": title,
+        "detail": detail,
+        "action": action,
+        "url": url,
+    }
+
+
+def github_items(gh, group_failing_above):
+    if gh.get("disabled") or ("error" in gh and not gh.get("fetchedAt")):
+        return []
+    items = []
+    for pr in gh.get("reviewRequested") or []:
+        detail = "Your review was requested in %s." % pr["repo"]
+        items.append(github_item("Review: " + pr["title"], detail, "Review", pr["url"]))
+    for pr in gh.get("changesRequested") or []:
+        detail = "A reviewer asked for changes in %s." % pr["repo"]
+        title = "Changes requested: " + pr["title"]
+        items.append(github_item(title, detail, "Open", pr["url"]))
+    failing = [p for p in gh.get("failing") or [] if not p.get("draft")]
+    if len(failing) > group_failing_above:
+        # Many red PRs are one problem to look at, not many; the GitHub panel lists them.
+        repos = sorted({p["repo"] for p in failing if p.get("repo")})
+        title = "Checks are failing on %d of your pull requests" % len(failing)
+        detail = "In %s. The GitHub panel lists them." % ", ".join(repos[:3])
+        items.append(github_item(title, detail, "Open", FAILING_SEARCH))
+    else:
+        for pr in failing:
+            detail = "Your pull request in %s has failing checks." % pr["repo"]
+            title = "Checks are failing: " + pr["title"]
+            items.append(github_item(title, detail, "Open", pr["url"]))
+    return items
+
+
+def build_needs_you(agents, gh, triage, now, group_failing_above=2):
+    """One queue across every source: blocked agents, then triage, then GitHub."""
+    return agent_items(agents, now) + triage_items(triage) + github_items(gh, group_failing_above)
+
+
+def headline(needs, agents):
+    """The one sentence at the top of the board."""
+    blocking = sum(1 for n in needs if n.get("blocking"))
+    count = len(needs)
+    if count == 0:
+        running = len(agents["running"])
+        if running:
+            verb = " is" if running == 1 else "s are"
+            return "Nothing needs you. %s agent%s working." % (count_word(running), verb)
+        return "Nothing needs you right now."
+    verb = " needs" if count == 1 else "s need"
+    text = "%s thing%s you." % (count_word(count), verb)
+    if blocking == 1:
+        text += " One is holding up an agent."
+    elif blocking > 1:
+        text += " %s are holding up agents." % count_word(blocking)
+    return text
+
+
+def visible_panels(config):
+    """The panels to draw: the user's list minus those whose source is off."""
+    panels = list(config["board"]["panels"])
+    if not config["sources"]["claude_sessions"]["enabled"] and "agents" in panels:
+        panels.remove("agents")
+    if not config["sources"]["github"]["enabled"] and "github" in panels:
+        panels.remove("github")
+    return panels
+
+
+def assemble(agents, gh, triage, now, config, warnings=()):
+    """Pure: source results in, state object out."""
+    needs = build_needs_you(
+        agents, gh, triage, now, config["sources"]["github"]["group_failing_above"]
+    )
+    triage = triage or {}
+    repos = {s["repo"] for lane in agents.values() for s in lane if s.get("repo")}
+    # The agent may write a headline, but a blocked session always outranks it.
+    if triage.get("headline") and not agents["waiting"]:
+        top = clip(triage["headline"], 120)
+    else:
+        top = headline(needs, agents)
+    return {
+        "generatedAt": now,
+        "headline": top,
+        "needsYou": needs,
+        "agents": dict(agents, total=sum(len(v) for v in agents.values()), repos=len(repos)),
+        "github": gh,
+        "today": triage.get("today"),
+        "canWait": triage.get("canWait"),
+        "leftOut": triage.get("leftOut"),
+        "sources": {
+            "agents": config["sources"]["claude_sessions"]["enabled"],
+            "github": not gh.get("disabled") and "error" not in gh,
+            "triage": bool(triage),
+        },
+        "board": {
+            "panels": visible_panels(config),
+            "accent": config["board"]["accent"],
+        },
+        "warnings": list(warnings),
+    }
+
+
+def build_state(config, warnings=(), now=None):
+    """Run every source and assemble the state the page renders."""
+    now = time.time() if now is None else now
+    support = paths.support_dir()
+    sources = config["sources"]
+    agents = claude_sessions.collect(now, sources["claude_sessions"])
+    gh = github.collect(now, sources["github"], support)
+    triage = triage_source.load(now, config["agent"]["triage_ttl_hours"], support)
+    return assemble(agents, gh, triage, now, config, warnings)

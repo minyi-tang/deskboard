@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskboard"
+description = "A desktop board that shows what needs you: agents, GitHub, mail and your day."
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+# The runtime uses the standard library only, so the Mac app needs nothing but python3.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pre-commit>=3.5"]
+
+[project.scripts]
+deskboard = "deskboard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["deskboard", "deskboard.*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "deskboard.__version__"}
+
+[tool.setuptools.package-data]
+"deskboard.agent" = ["prompts/*.md"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.black]
+line-length = 100
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "B006",     # Mutable argument defaults
+    "B009",     # Constant-name getattr without a default
+    "B010",     # Constant-name setattr
+    "E722",     # No bare except
+    "F",        # Pyflakes: unused imports and names, undefined names
+    "N801",     # Class names
+    "N815",     # Class-scope variable names
+    "N816",     # Module-scope variable names
+    "PGH004",   # No blanket noqa
+    "RUF008",   # Mutable dataclass defaults
+    "SIM115",   # Context managers for files
+]
+
+[tool.ruff.lint.per-file-ignores]
+# read_log and search_log open a file, return early on failure, then use `with`.
+"deskboard/sources/claude_sessions.py" = ["SIM115"]
+"deskboard/recall.py" = ["SIM115"]

@@ -1,0 +1,35 @@
+name: 🐞 Bug report
+description: Something on the board is wrong, missing or broken
+title: "[Bug] "
+labels: ['bug']
+
+body:
+- type: checkboxes
+  attributes:
+    label: Checklist
+    options:
+    - label: 1. I searched the open issues and did not find this one.
+    - label: 2. I am on the latest `main`.
+    - label: 3. I removed anything private (mail subjects, repository names, tokens) from what I pasted below.
+- type: textarea
+  attributes:
+    label: Describe the bug
+    description: What you saw, and what you expected instead.
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Reproduction
+    description: |
+      The steps or the command. If the board shows a session, pull request or mail item wrongly, say what state it was really in.
+    placeholder: |
+      python3 -m deskboard collect
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Environment
+    description: |
+      macOS version, `python3 --version`, and, if the agent is involved, `pi --version`. The output of `python3 -m deskboard config` helps (check it for anything private first).
+  validations:
+    required: true

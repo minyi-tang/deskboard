@@ -1,0 +1,135 @@
+"""User settings.
+
+Every setting has a default here, so the board runs with no config file. A user
+overrides any of them in ``config.toml`` in the support folder. The file is
+data: it is parsed, never executed. A value of the wrong type or an unknown key
+is reported in ``warnings`` and ignored, so a typo cannot break the board.
+
+config.example.toml in the repository root documents each setting.
+"""
+
+import copy
+import re
+import tomllib
+
+from deskboard import paths
+
+PANELS = ["needs_you", "agents", "today", "can_wait", "github"]
+
+DEFAULTS = {
+    "sources": {
+        "claude_sessions": {
+            "enabled": True,
+            "projects_dir": "~/.claude/projects",
+            "scan_window_hours": 24.0,
+            "waiting_window_hours": 24.0,
+            "done_window_hours": 6.0,
+            "stale_running_hours": 2.0,
+            "quiet_after_seconds": 180.0,
+            "ignore_repos": [],
+        },
+        "github": {
+            "enabled": True,
+            "refresh_seconds": 300.0,
+            "group_failing_above": 2,
+        },
+    },
+    "agent": {
+        "enabled": False,
+        "tools": "mcp__gmail__*,mcp__calendar__*",
+        "model": "",
+        "bin": "",
+        "timeout_seconds": 300.0,
+        "triage_ttl_hours": 2.0,
+    },
+    "board": {
+        "panels": list(PANELS),
+        "accent": "#D97757",
+    },
+    "recall": {
+        "window_days": 30.0,
+        "limit": 8,
+    },
+}
+
+HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def same_kind(value, default):
+    """Whether a user value can stand in for a default of this type."""
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    elif isinstance(default, (int, float)):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    elif isinstance(default, list):
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    else:
+        return isinstance(value, type(default))
+
+
+def merge(defaults, overrides, where, warnings):
+    out = copy.deepcopy(defaults)
+    for key, value in overrides.items():
+        name = "%s.%s" % (where, key) if where else key
+        if key not in defaults:
+            warnings.append("unknown setting %s" % name)
+        elif isinstance(defaults[key], dict):
+            if isinstance(value, dict):
+                out[key] = merge(defaults[key], value, name, warnings)
+            else:
+                warnings.append("%s must be a table" % name)
+        elif not same_kind(value, defaults[key]):
+            warnings.append("%s has the wrong type; using the default" % name)
+        elif isinstance(defaults[key], float):
+            out[key] = float(value)
+        else:
+            out[key] = value
+    return out
+
+
+def validate(config, warnings):
+    """Rules a type check cannot express. Bad values fall back to defaults."""
+    board = config["board"]
+    panels = [p for p in board["panels"] if p in PANELS]
+    for unknown in [p for p in board["panels"] if p not in PANELS]:
+        warnings.append("board.panels: no panel named %s" % unknown)
+    board["panels"] = list(dict.fromkeys(panels))
+    if not HEX_COLOR.match(board["accent"]):
+        warnings.append("board.accent must look like #D97757; using the default")
+        board["accent"] = DEFAULTS["board"]["accent"]
+    for section, key in (
+        ("claude_sessions", "scan_window_hours"),
+        ("claude_sessions", "waiting_window_hours"),
+        ("claude_sessions", "done_window_hours"),
+        ("claude_sessions", "stale_running_hours"),
+        ("claude_sessions", "quiet_after_seconds"),
+        ("github", "refresh_seconds"),
+    ):
+        if config["sources"][section][key] <= 0:
+            warnings.append("sources.%s.%s must be positive" % (section, key))
+            config["sources"][section][key] = DEFAULTS["sources"][section][key]
+    return config
+
+
+def from_dict(overrides):
+    """Defaults with ``overrides`` applied. Returns (config, warnings)."""
+    warnings = []
+    config = merge(DEFAULTS, overrides, "", warnings)
+    return validate(config, warnings), warnings
+
+
+def load(path=None):
+    """Read config.toml. Returns (config, warnings); never raises."""
+    path = path or paths.config_path()
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return from_dict({})
+    try:
+        overrides = tomllib.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        config, warnings = from_dict({})
+        warnings.append("config.toml could not be read: %s" % exc)
+        return config, warnings
+    return from_dict(overrides)

@@ -1,0 +1,28 @@
+name: 🚀 Feature request
+description: Suggest a source, a panel, an agent skill or another improvement
+title: "[Feature] "
+labels: ['enhancement']
+
+body:
+- type: checkboxes
+  attributes:
+    label: Checklist
+    options:
+    - label: 1. I checked ROADMAP.md and the open issues, and this is not already planned.
+- type: textarea
+  attributes:
+    label: Motivation
+    description: |
+      What do you keep forgetting or missing that the board should catch? Describe the moment it would have helped.
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Proposal
+    description: |
+      What should the board show or do? Say which block it belongs to if you know (sources, board, agent, recall, shell, page).
+- type: textarea
+  attributes:
+    label: Related resources
+    description: |
+      APIs, MCP servers, log formats or other projects that would help build it.

@@ -1,0 +1,56 @@
+name: Mac CI
+
+# Builds the Mac shell and checks that the bundle it produces can run the
+# collector. Only pull requests that touch the shell, the page, the package or
+# the build script need it.
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "web/**"
+      - "deskboard/**"
+      - "build.sh"
+      - ".github/workflows/mac-ci.yaml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: mac-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build-app
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Deskboard.app
+        run: ./build.sh
+
+      - name: Check the bundle
+        run: |
+          test -x build/Deskboard.app/Contents/MacOS/Deskboard
+          test -f build/Deskboard.app/Contents/Resources/web/index.html
+          plutil -lint build/Deskboard.app/Contents/Info.plist
+
+      # The same command the shell runs, from the same folder, against an empty
+      # home so it reads no real sessions and makes no GitHub call.
+      - name: Run the bundled collector
+        run: |
+          export DESKBOARD_HOME="$RUNNER_TEMP/deskboard"
+          mkdir -p "$DESKBOARD_HOME"
+          printf '[sources.github]\nenabled = false\n' > "$DESKBOARD_HOME/config.toml"
+          cd build/Deskboard.app/Contents/Resources
+          python3 -m deskboard collect | python3 -c "import json, sys; s = json.load(sys.stdin); assert s['headline'], s"
