@@ -1,6 +1,6 @@
 // Deskboard: a borderless window that sits on the desktop, above the wallpaper and
 // desktop icons and below every normal window. It shows web/index.html and feeds it
-// the JSON printed by collector/collect.py every 20 seconds.
+// the JSON printed by `python3 -m deskboard collect` every 20 seconds.
 
 import Cocoa
 import WebKit
@@ -97,13 +97,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc private func refresh() {
         guard pageLoaded, !collecting else { return }
         collecting = true
-        let script = resources.appendingPathComponent("collector/collect.py").path
+        let workDir = resources
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", script]
+            process.arguments = ["python3", "-m", "deskboard", "collect"]
+            process.currentDirectoryURL = workDir
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
             process.environment = env
             let out = Pipe()
             process.standardOutput = out
@@ -130,18 +132,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    // Runs the Pi triage agent. The script exits at once unless the user has created pi.env,
+    // Runs the Pi triage agent. The command exits at once unless [agent] is enabled in config.toml,
     // so this does nothing until triage is switched on.
     @objc private func triage() {
         guard !triaging else { return }
         triaging = true
-        let script = resources.appendingPathComponent("agent/run_triage.py").path
+        let workDir = resources
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", script]
+            process.arguments = ["python3", "-m", "deskboard", "triage"]
+            process.currentDirectoryURL = workDir
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
             process.environment = env
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice

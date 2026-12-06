@@ -1,0 +1,173 @@
+from deskboard import board, config
+from tests.conftest import NOW, assistant, user, write_log
+
+EMPTY = {"waiting": [], "running": [], "done": []}
+
+
+def waiting(ask="Which database?", repo="app", url=None, since=NOW - 240):
+    return {
+        "id": "s",
+        "title": "Set up storage",
+        "repo": repo,
+        "url": url,
+        "ask": ask,
+        "since": since,
+        "lastAt": since,
+    }
+
+
+def gh_pr(title, repo="app", **extra):
+    return dict(
+        {"title": title, "url": "https://github.com/me/%s/pull/1" % repo, "repo": repo}, **extra
+    )
+
+
+def test_blocked_agents_come_first_then_triage_then_github():
+    agents = dict(EMPTY, waiting=[waiting()])
+    triage = {
+        "needsYou": [
+            {
+                "source": "Gmail",
+                "title": "Reply to Dana",
+                "detail": "Budget",
+                "url": "https://mail.google.com/x",
+                "action": "Reply",
+            }
+        ]
+    }
+    gh = {"fetchedAt": NOW, "reviewRequested": [gh_pr("Add cache")]}
+    needs = board.build_needs_you(agents, gh, triage, NOW)
+    assert [n["source"] for n in needs] == ["agent", "gmail", "github"]
+    assert [n["blocking"] for n in needs] == [True, False, False]
+    assert needs[0]["title"] == "Which database?"
+    assert needs[0]["detail"] == "Claude in app (Set up storage) has been paused for 4 min."
+    assert needs[0]["action"] is None
+    assert needs[2]["title"] == "Review: Add cache"
+
+
+def test_triage_items_without_a_title_or_with_a_bad_link_are_made_safe():
+    triage = {
+        "needsYou": [
+            {"detail": "no title"},
+            "junk",
+            {"title": "Look", "url": "javascript:alert(1)", "action": "Open"},
+        ]
+    }
+    needs = board.build_needs_you(EMPTY, {}, triage, NOW)
+    assert len(needs) == 1
+    assert needs[0]["url"] is None and needs[0]["action"] is None
+    assert needs[0]["source"] == "mail"
+
+
+def test_a_few_failing_pull_requests_are_listed_one_by_one():
+    gh = {"fetchedAt": NOW, "failing": [gh_pr("A"), gh_pr("B"), gh_pr("C", draft=True)]}
+    needs = board.build_needs_you(EMPTY, gh, None, NOW)
+    assert [n["title"] for n in needs] == ["Checks are failing: A", "Checks are failing: B"]
+
+
+def test_many_failing_pull_requests_collapse_into_one_line():
+    gh = {"fetchedAt": NOW, "failing": [gh_pr("A", "x"), gh_pr("B", "y"), gh_pr("C", "x")]}
+    needs = board.build_needs_you(EMPTY, gh, None, NOW)
+    assert len(needs) == 1
+    assert needs[0]["title"] == "Checks are failing on 3 of your pull requests"
+    assert needs[0]["detail"] == "In x, y. The GitHub panel lists them."
+    # The threshold is the user's setting.
+    assert len(board.build_needs_you(EMPTY, gh, None, NOW, group_failing_above=5)) == 3
+
+
+def test_github_items_are_shown_from_stale_data_but_not_from_an_error_alone():
+    stale = {"fetchedAt": NOW - 900, "error": "offline", "reviewRequested": [gh_pr("A")]}
+    assert len(board.build_needs_you(EMPTY, stale, None, NOW)) == 1
+    assert board.build_needs_you(EMPTY, {"error": "offline"}, None, NOW) == []
+    assert board.build_needs_you(EMPTY, {"disabled": True}, None, NOW) == []
+
+
+def test_headline_counts_and_names_what_blocks_agents():
+    assert board.headline([], EMPTY) == "Nothing needs you right now."
+    assert (
+        board.headline([], dict(EMPTY, running=[1])) == "Nothing needs you. One agent is working."
+    )
+    assert (
+        board.headline([], dict(EMPTY, running=[1, 2]))
+        == "Nothing needs you. Two agents are working."
+    )
+    one = [{"blocking": False}]
+    assert board.headline(one, EMPTY) == "One thing needs you."
+    mixed = [{"blocking": True}, {"blocking": False}, {"blocking": False}]
+    assert board.headline(mixed, EMPTY) == "Three things need you. One is holding up an agent."
+    two = [{"blocking": True}, {"blocking": True}]
+    assert board.headline(two, EMPTY) == "Two things need you. Two are holding up agents."
+
+
+def test_assemble_fills_every_field_the_page_reads():
+    cfg, _ = config.from_dict({})
+    agents = {
+        "waiting": [],
+        "running": [{"repo": "a"}, {"repo": "a"}],
+        "done": [{"repo": "b"}, {"repo": None}],
+    }
+    state = board.assemble(agents, {"fetchedAt": NOW}, None, NOW, cfg, ["a warning"])
+    assert set(state) == {
+        "generatedAt",
+        "headline",
+        "needsYou",
+        "agents",
+        "github",
+        "today",
+        "canWait",
+        "leftOut",
+        "sources",
+        "board",
+        "warnings",
+    }
+    assert (state["agents"]["total"], state["agents"]["repos"]) == (4, 2)
+    assert state["sources"] == {"agents": True, "github": True, "triage": False}
+    assert state["board"] == {"panels": config.PANELS, "accent": "#D97757"}
+    assert state["warnings"] == ["a warning"]
+    assert state["today"] is None
+
+
+def test_the_agents_headline_is_used_unless_a_session_is_blocked():
+    cfg, _ = config.from_dict({})
+    triage = {"headline": "A quiet morning: one reply is due by noon.", "today": {"next": []}}
+    state = board.assemble(EMPTY, {}, triage, NOW, cfg)
+    assert state["headline"] == "A quiet morning: one reply is due by noon."
+    assert state["sources"]["triage"] is True
+    blocked = board.assemble(dict(EMPTY, waiting=[waiting()]), {}, triage, NOW, cfg)
+    assert blocked["headline"] == "One thing needs you. One is holding up an agent."
+
+
+def test_a_disabled_source_hides_its_panel():
+    cfg, _ = config.from_dict(
+        {
+            "sources": {"github": {"enabled": False}},
+            "board": {"panels": ["github", "agents", "today"]},
+        }
+    )
+    state = board.assemble(EMPTY, {"disabled": True}, None, NOW, cfg)
+    assert state["board"]["panels"] == ["agents", "today"]
+    assert state["sources"]["github"] is False
+
+
+def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
+    write_log(
+        projects,
+        "ask",
+        [
+            user(NOW - 900, "set up storage", cwd="/Users/me/code/app"),
+            assistant(
+                NOW - 300,
+                tools=[
+                    ("t1", "AskUserQuestion", {"questions": [{"question": "Postgres or SQLite?"}]})
+                ],
+                stop="tool_use",
+            ),
+        ],
+        mtime=NOW - 300,
+    )
+    settings["sources"]["github"]["enabled"] = False
+    state = board.build_state(settings, now=NOW)
+    assert state["headline"] == "One thing needs you. One is holding up an agent."
+    assert state["needsYou"][0]["title"] == "Postgres or SQLite?"
+    assert state["agents"]["total"] == 1
+    assert "github" not in state["board"]["panels"]

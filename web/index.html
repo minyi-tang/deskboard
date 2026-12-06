@@ -38,7 +38,11 @@ h1 { margin: 0; font: 400 36px/44px var(--serif); }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380px, 32%) minmax(0, 1fr); gap: 16px; }
 .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
-.bottom { flex: 0 0 316px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.bottom { flex: 0 0 316px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
+section[hidden], .right[hidden], .bottom[hidden] { display: none; }
+main.no-needs { grid-template-columns: minmax(0, 1fr); }
+main.no-right { grid-template-columns: minmax(0, 1fr); }
+.right.no-agents .bottom { flex: 1 1 auto; }
 
 section { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 24px; padding: 20px 24px;
   background: rgba(214,226,245,0.07); border: 1px solid rgba(200,216,240,0.14);
@@ -255,8 +259,32 @@ function renderGitHub(g) {
   el.innerHTML = html;
 }
 
+// Which panels show, and the accent colour, come from the user's config (state.board).
+const PANEL_IDS = { needs_you: 'needs', agents: 'agents', today: 'today', can_wait: 'canwait', github: 'github' };
+function layout(board) {
+  const want = board && Array.isArray(board.panels) ? board.panels : Object.keys(PANEL_IDS);
+  const shown = (name) => want.includes(name);
+  for (const name in PANEL_IDS) document.getElementById(PANEL_IDS[name]).hidden = !shown(name);
+  const bottom = shown('today') || shown('can_wait') || shown('github');
+  const right = shown('agents') || bottom;
+  document.querySelector('.bottom').hidden = !bottom;
+  document.querySelector('.right').hidden = !right;
+  document.querySelector('.right').classList.toggle('no-agents', !shown('agents'));
+  document.querySelector('main').classList.toggle('no-needs', !shown('needs_you'));
+  document.querySelector('main').classList.toggle('no-right', !right);
+  const root = document.documentElement.style;
+  if (board && /^#[0-9A-Fa-f]{6}$/.test(board.accent || '') && board.accent.toUpperCase() !== '#D97757') {
+    root.setProperty('--accent', board.accent);
+    root.setProperty('--accent-text', 'color-mix(in srgb, ' + board.accent + ' 62%, white)');
+  } else {
+    root.removeProperty('--accent');
+    root.removeProperty('--accent-text');
+  }
+}
+
 function paint() {
   if (!state) return;
+  layout(state.board);
   const now = Date.now() / 1000;
   document.getElementById('headline').textContent = state.headline;
   document.getElementById('date').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -267,7 +295,7 @@ function paint() {
   renderAgents(state.agents, now);
   renderToday(state.today);
   renderCanWait(state.canWait);
-  renderGitHub(state.github || { error: 'missing' });
+  if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
   report();
 }
 
@@ -286,7 +314,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 function report() {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
   if (!bridge) return;
-  const overflow = [...document.querySelectorAll('section')].filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => s.id);
+  const overflow = [...document.querySelectorAll('section:not([hidden])')].filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => s.id);
   bridge.postMessage({ rendered: { at: Date.now() / 1000, headline: state.headline, needs: (state.needsYou || []).length, agents: state.agents.total, overflow: overflow, width: innerWidth, height: innerHeight } });
 }
 
