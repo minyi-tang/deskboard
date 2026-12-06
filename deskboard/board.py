@@ -152,6 +152,11 @@ def assemble(agents, gh, triage, now, config, warnings=()):
         "board": {
             "panels": visible_panels(config),
             "accent": config["board"]["accent"],
+            # Paths to the user's own font files; the shell loads them into the page.
+            "fonts": {
+                "sans": config["board"]["sans_font"] or None,
+                "serif": config["board"]["serif_font"] or None,
+            },
         },
         "warnings": list(warnings),
     }

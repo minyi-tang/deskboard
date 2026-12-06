@@ -122,7 +122,11 @@ def test_assemble_fills_every_field_the_page_reads():
     }
     assert (state["agents"]["total"], state["agents"]["repos"]) == (4, 2)
     assert state["sources"] == {"agents": True, "github": True, "triage": False}
-    assert state["board"] == {"panels": config.PANELS, "accent": "#D97757"}
+    assert state["board"] == {
+        "panels": config.PANELS,
+        "accent": "#D97757",
+        "fonts": {"sans": None, "serif": None},
+    }
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
 
@@ -171,3 +175,11 @@ def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
     assert state["needsYou"][0]["title"] == "Postgres or SQLite?"
     assert state["agents"]["total"] == 1
     assert "github" not in state["board"]["panels"]
+
+
+def test_the_users_font_files_are_passed_to_the_shell(tmp_path):
+    (tmp_path / "sans.ttf").write_bytes(b"font")
+    cfg, warnings = config.from_dict({"board": {"sans_font": str(tmp_path / "sans.ttf")}})
+    state = board.assemble(EMPTY, {}, None, NOW, cfg, warnings)
+    assert state["board"]["fonts"] == {"sans": str(tmp_path / "sans.ttf"), "serif": None}
+    assert state["warnings"] == []

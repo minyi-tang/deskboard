@@ -77,3 +77,33 @@ def test_example_file_matches_the_defaults():
     cfg, warnings = config.load("config.example.toml")
     assert warnings == []
     assert cfg == config.DEFAULTS
+
+
+def test_font_paths_are_expanded_and_checked(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "My Sans.TTF").write_bytes(b"font")
+    cfg, warnings = config.from_dict(
+        {"board": {"sans_font": "~/My Sans.TTF", "serif_font": str(tmp_path / "missing.otf")}}
+    )
+    assert cfg["board"]["sans_font"] == str(tmp_path / "My Sans.TTF")
+    assert cfg["board"]["serif_font"] == ""
+    assert warnings == ["board.serif_font: no file at %s" % (tmp_path / "missing.otf")]
+
+
+def test_font_must_be_a_font_file_of_a_sane_size(tmp_path):
+    (tmp_path / "notes.txt").write_text("not a font")
+    with open(tmp_path / "huge.woff2", "wb") as f:
+        f.truncate(config.FONT_MAX_BYTES + 1)
+    cfg, warnings = config.from_dict(
+        {
+            "board": {
+                "sans_font": str(tmp_path / "notes.txt"),
+                "serif_font": str(tmp_path / "huge.woff2"),
+            }
+        }
+    )
+    assert (cfg["board"]["sans_font"], cfg["board"]["serif_font"]) == ("", "")
+    assert warnings == [
+        "board.sans_font must be a .ttf, .otf, .woff or .woff2 file",
+        "board.serif_font is larger than 8 MB",
+    ]

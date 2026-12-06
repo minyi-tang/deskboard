@@ -15,8 +15,8 @@
   --accent: #D97757;
   --accent-text: #F0A589;
   --line: rgba(200,216,240,0.12);
-  --serif: 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
-  --sans: 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
+  --serif: 'Deskboard Serif', 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
+  --sans: 'Deskboard Sans', 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -299,6 +299,24 @@ function paint() {
   report();
 }
 
+// Called by the Mac shell with the user's own fonts (board.sans_font, board.serif_font) as data URLs.
+// 'Deskboard Sans' and 'Deskboard Serif' lead the font stacks, so they apply once loaded and fall
+// through to the built-in fonts otherwise.
+const FONT_FAMILIES = { sans: 'Deskboard Sans', serif: 'Deskboard Serif' };
+const customFonts = {};
+window.setFonts = function (fonts) {
+  for (const kind in FONT_FAMILIES) {
+    if (customFonts[kind]) { document.fonts.delete(customFonts[kind]); delete customFonts[kind]; }
+    const src = fonts && fonts[kind];
+    if (typeof src !== 'string' || !/^data:font\/(ttf|otf|woff2?);base64,[A-Za-z0-9+\/=]+$/.test(src)) continue;
+    // A variable font covers every weight from one file.
+    const face = new FontFace(FONT_FAMILIES[kind], 'url("' + src + '")', { weight: '1 1000' });
+    customFonts[kind] = face;
+    document.fonts.add(face);
+    face.load().then(() => { if (state) report(); }, () => { if (state) report(); });
+  }
+};
+
 // Called by the Mac shell with a fresh state object.
 window.render = function (next) { state = next; paint(); };
 
@@ -315,7 +333,7 @@ function report() {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
   if (!bridge) return;
   const overflow = [...document.querySelectorAll('section:not([hidden])')].filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => s.id);
-  bridge.postMessage({ rendered: { at: Date.now() / 1000, headline: state.headline, needs: (state.needsYou || []).length, agents: state.agents.total, overflow: overflow, width: innerWidth, height: innerHeight } });
+  bridge.postMessage({ rendered: { at: Date.now() / 1000, headline: state.headline, needs: (state.needsYou || []).length, agents: state.agents.total, overflow: overflow, fonts: Object.keys(customFonts).map((k) => k + ':' + customFonts[k].status), width: innerWidth, height: innerHeight } });
 }
 
 // The design is drawn for a 1440 by 900 canvas; larger screens scale it up, capped so text stays desk-sized.
