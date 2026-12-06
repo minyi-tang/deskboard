@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskboard</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
+<style>
+:root {
+  --bg: #1B2330;
+  --text: #F4F3EE;
+  --text-2: #D5DBE4;
+  --text-3: #B7C0CE;
+  --text-4: #9FA9B8;
+  --accent: #D97757;
+  --accent-text: #F0A589;
+  --line: rgba(200,216,240,0.12);
+  --serif: 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
+  --sans: 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text); color-scheme: dark;
+  font: 14.5px/20px var(--sans); font-variant-numeric: tabular-nums;
+  text-wrap: pretty; overflow: hidden; -webkit-user-select: none; user-select: none; cursor: default;
+}
+.glow { position: fixed; border-radius: 50%; pointer-events: none; }
+.glow.a { left: -8%; top: 12%; width: 39%; height: 58%; background: var(--accent); opacity: .2; filter: blur(150px); }
+.glow.b { left: 36%; top: -24%; width: 53%; height: 58%; background: #6F8FB8; opacity: .36; filter: blur(150px); }
+.glow.c { left: 62%; top: 58%; width: 43%; height: 51%; background: #4A6690; opacity: .42; filter: blur(140px); }
+
+#board { position: relative; height: 100%; padding: 28px 36px 32px; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 0 8px; min-height: 64px; }
+h1 { margin: 0; font: 400 36px/44px var(--serif); }
+.meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding-bottom: 5px; font-size: 13px; line-height: 18px; color: var(--text-3); white-space: nowrap; }
+.meta b { font-size: 14.5px; line-height: 20px; font-weight: 500; color: var(--text); }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380px, 32%) minmax(0, 1fr); gap: 16px; }
+.right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.bottom { flex: 0 0 316px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+section { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 24px; padding: 20px 24px;
+  background: rgba(214,226,245,0.07); border: 1px solid rgba(200,216,240,0.14);
+  -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 1px 2px rgba(8,12,20,0.24), 0 12px 32px rgba(8,12,20,0.22); }
+section.primary { border-radius: 28px; padding: 24px; background: rgba(214,226,245,0.12); border-color: rgba(200,216,240,0.22);
+  -webkit-backdrop-filter: blur(32px) saturate(160%); backdrop-filter: blur(32px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 1px 2px rgba(8,12,20,0.30), 0 18px 44px rgba(8,12,20,0.32); }
+section.quiet { border-radius: 22px; padding: 20px; background: rgba(214,226,245,0.04); border-color: rgba(200,216,240,0.10);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08); }
+section.agents { flex: 1; gap: 16px; }
+.bottom section { border-radius: 22px; padding: 20px; gap: 14px; }
+
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+h2 { margin: 0; display: flex; align-items: center; gap: 8px; font: 600 14.5px/20px var(--sans); }
+.sub { font-size: 13px; line-height: 18px; color: var(--text-3); }
+.small { font-size: 13px; line-height: 18px; }
+.dim { color: var(--text-3); }
+.serif { font: 500 18px/24px var(--serif); }
+.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.two-lines { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.empty { font-size: 13px; line-height: 18px; color: var(--text-3); }
+
+button { height: 34px; padding: 0 18px; border: 0; border-radius: 999px; background: rgba(214,226,245,0.16); color: var(--text);
+  font: 500 13.5px/1 var(--sans); cursor: pointer; white-space: nowrap; }
+button:hover { background: rgba(214,226,245,0.24); }
+button.go { background: var(--accent); color: #1B2330; font-weight: 600; }
+button.go:hover { background: #E38A6B; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Needs you */
+.featured { display: flex; flex-direction: column; gap: 14px; padding: 16px 0 24px; }
+.featured .label { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-3); }
+.featured .label.blocking, .src.blocking { color: var(--accent-text); }
+.featured .title { font: 400 26px/32px var(--serif); margin: 8px 0; }
+.featured .detail { color: var(--text-2); }
+.need { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 16px 0; border-top: 1px solid rgba(200,216,240,0.16); }
+.src { display: flex; align-items: center; gap: 5px; align-self: start; padding-top: 4px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-3); }
+.need .detail { font-size: 13px; line-height: 18px; color: #C9D0DB; margin-top: 3px; }
+.more { margin-top: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+
+/* Agents */
+.lanes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.2fr 1.15fr 0.9fr; }
+.lane { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0 20px; border-left: 1px solid var(--line); }
+.lane:first-child { padding-left: 0; border-left: 0; }
+.lane:last-child { padding-right: 0; }
+.lane-head { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; font-weight: 600; padding-bottom: 13px; }
+.lane-head .n { font-weight: 400; color: var(--text-3); }
+.lane-head.muted { color: var(--text-3); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.wait { background: var(--accent); }
+.dot.wait.off { background: #7F8A9A; }
+.dot.run { border: 2px solid var(--text); }
+.lane.waiting .lane-head.on { color: var(--accent-text); }
+.card { display: flex; flex-direction: column; gap: 3px; padding: 14px 0; border-top: 1px solid var(--line); }
+.card:first-of-type { padding-top: 0; border-top: 0; }
+.card .what { font-size: 13px; line-height: 18px; color: var(--text-2); }
+.card .where { font-size: 13px; line-height: 18px; color: var(--text-3); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline; padding-bottom: 8px; }
+.row .name { font-weight: 500; }
+.row .where { font-size: 13px; line-height: 18px; color: var(--text-3); }
+.row .where.alert { color: var(--text); }
+.row .time { font-size: 13px; color: var(--text-3); }
+[data-url] { cursor: pointer; }
+[data-url]:hover .name, [data-url]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
+
+/* Today */
+.now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(214,226,245,0.13); border-radius: 14px; }
+.bar { margin-top: 7px; height: 3px; background: rgba(214,226,245,0.18); border-radius: 2px; }
+.bar i { display: block; height: 3px; background: var(--text); border-radius: 2px; }
+.next { display: flex; flex-direction: column; gap: 10px; padding: 0 14px; }
+.next > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+.list { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: flex; flex-direction: column; gap: 8px; }
+.stats > div { display: flex; justify-content: space-between; gap: 12px; }
+.stats b { font-weight: 600; }
+.stats .zero { color: var(--text-3); }
+.stats .zero b { font-weight: 400; }
+.rule { border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="glow a" aria-hidden="true"></div>
+<div class="glow b" aria-hidden="true"></div>
+<div class="glow c" aria-hidden="true"></div>
+
+<div id="board">
+  <header>
+    <h1 id="headline">Loading your day.</h1>
+    <div class="meta"><b id="date"></b><span id="synced">Waiting for the first sync.</span></div>
+  </header>
+  <main>
+    <section class="primary" id="needs"></section>
+    <div class="right">
+      <section class="agents" id="agents"></section>
+      <div class="bottom">
+        <section id="today"></section>
+        <section class="quiet" id="canwait"></section>
+        <section class="quiet" id="github"></section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+'use strict';
+const BOT = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect x="2.5" y="5" width="11" height="8.5" rx="2.5"></rect><path d="M8 5V2.6"></path><circle cx="8" cy="2" r="0.7" fill="currentColor"></circle><path d="M6 8.6v1.3M10 8.6v1.3"></path><path d="M0.9 8.4v2M15.1 8.4v2"></path></svg>';
+const CHECK = '<svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#C9D0DB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.6 2.6L10 3.5"></path></svg>';
+const SOURCE_NAMES = { agent: 'Agent', github: 'GitHub', gmail: 'Gmail', mail: 'Mail', slack: 'Slack', teams: 'Teams', calendar: 'Calendar' };
+let state = null;
+
+// Everything from the state file is untrusted text (session titles, PR titles, mail subjects).
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
+const urlAttr = (u) => (safeUrl(u) ? ' data-url="' + esc(safeUrl(u)) + '" tabindex="0" role="link"' : '');
+const mins = (sec) => { const m = Math.max(1, Math.floor(sec / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
+const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day' : ' days') : Math.floor(d / 7) + ' weeks'; };
+const where = (s) => (s.tool || 'Agent') + (s.repo ? ' in ' + s.repo : '');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+
+function renderNeeds(items) {
+  const el = document.getElementById('needs');
+  let html = '<div class="head"><h2>Needs you</h2><span class="sub">' + (items.length ? 'Most urgent first' : '') + '</span></div>';
+  if (!items.length) {
+    el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">Agents, pull requests and connected inboxes are all quiet.</div></div></div>';
+    return;
+  }
+  const first = items[0];
+  const name = SOURCE_NAMES[first.source] || 'Other';
+  html += '<div class="featured"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
+    + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div></div>'
+    + (safeUrl(first.url) ? '<div><button class="' + (first.blocking ? 'go' : '') + '" data-url="' + esc(first.url) + '">' + esc(first.action || 'Open') + '</button></div>' : '') + '</div>';
+  const cap = 5;
+  for (const n of items.slice(1, cap)) {
+    html += '<div class="need"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
+      + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail two-lines">' + esc(n.detail) + '</div></div>'
+      + (safeUrl(n.url) ? '<button data-url="' + esc(n.url) + '">' + esc(n.action || 'Open') + '</button>' : '<span></span>') + '</div>';
+  }
+  if (items.length > cap) html += '<div class="more">' + (items.length - cap) + ' more after these.</div>';
+  el.innerHTML = html;
+}
+
+// A lane with three or fewer sessions gets roomy cards; more than that collapses to compact rows.
+function lane(kind, label, icon, list, cap, card, row, emptyText) {
+  const on = list.length > 0;
+  let html = '<div class="lane ' + kind + '"><div class="lane-head ' + (on ? 'on' : 'muted') + '">' + icon(on) + '<span>' + label + '</span><span class="n">' + list.length + '</span></div>';
+  if (!on) return html + '<div class="empty">' + emptyText + '</div></div>';
+  const roomy = list.length <= 3;
+  const shown = list.slice(0, roomy ? 3 : cap);
+  html += shown.map(roomy ? card : row).join('');
+  if (list.length > shown.length) html += '<div class="sub">' + (list.length - shown.length) + ' more</div>';
+  return html + '</div>';
+}
+
+function renderAgents(a, now) {
+  const el = document.getElementById('agents');
+  const head = '<div class="head"><h2>' + BOT + 'Agents</h2><span class="sub">' + (a.total ? plural(a.total, 'session', 'sessions') + (a.repos ? ' in ' + plural(a.repos, 'repo', 'repos') : '') : 'No active sessions') + '</span></div>';
+  const quiet = (s) => (s.quietFor ? 'no output for ' + mins(s.quietFor + (now - state.generatedAt)) : '');
+  const step = (s) => (s.total ? 'step ' + s.step + ' of ' + s.total : '');
+
+  const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
+    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
+    'Nothing is waiting on you.');
+
+  const running = lane('running', 'Running', () => '<span class="dot run" aria-hidden="true"></span>', a.running, 7,
+    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
+      + '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span></div>',
+    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([s.repo || s.tool, quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
+    'No agents are running.');
+
+  const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
+    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
+      + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
+    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note || s.repo || s.tool) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+    'Nothing finished in the last few hours.');
+
+  el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
+}
+
+function renderToday(t) {
+  const el = document.getElementById('today');
+  let html = '<div class="head"><h2>Today</h2><span class="sub">Now ' + clock(Date.now() / 1000) + '</span></div>';
+  if (!t) { el.innerHTML = html + '<div class="empty">Your calendar is not connected yet. Once the triage agent runs, the current block and the next three things appear here.</div>'; return; }
+  if (t.now) {
+    html += '<div class="now"><span class="serif">' + esc(t.now.title) + '</span><span class="small" style="color:var(--text-2)">' + esc(t.now.note || '') + '</span>'
+      + (typeof t.now.progress === 'number' ? '<div class="bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, t.now.progress * 100)) + '%"></i></div>' : '') + '</div>';
+  }
+  html += '<div class="next">' + (t.next || []).slice(0, 3).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
+  el.innerHTML = html;
+}
+
+function renderCanWait(items) {
+  const el = document.getElementById('canwait');
+  let html = '<h2>Can wait</h2>';
+  if (!items) html += '<div class="empty">Mail and chat are not connected yet. Things with a deadline that is not today will be listed here.</div>';
+  else if (!items.length) html += '<div class="empty">Nothing with a deadline this week.</div>';
+  else html += '<div class="list">' + items.slice(0, 4).map((c) => '<div' + urlAttr(c.url) + '><div class="one-line name" style="font-weight:400">' + esc(c.title) + '</div><div class="small dim one-line">' + esc(c.when || '') + '</div></div>').join('') + '</div>';
+  el.innerHTML = html;
+}
+
+function renderGitHub(g) {
+  const el = document.getElementById('github');
+  let html = '<div class="head"><h2>GitHub</h2><span class="sub">' + (g.error && g.fetchedAt ? 'Last synced ' + clock(g.fetchedAt) : '') + '</span></div>';
+  if (g.error && !g.fetchedAt) { el.innerHTML = html + '<div class="empty">Could not reach GitHub through the gh command line tool. Run gh auth status in a terminal to check the login.</div>'; return; }
+  const stat = (label, n) => '<div class="' + (n ? '' : 'zero') + '"><span>' + label + '</span><b>' + n + '</b></div>';
+  html += '<div class="stats">' + stat('Your open pull requests', g.openPRs) + stat('With failing checks', g.failing.length)
+    + stat('Waiting on your review', g.reviewRequestedCount) + stat('Issues assigned to you', g.assignedCount) + '</div>';
+  const top = [].concat(g.reviewRequested.map((p) => [p, 'review requested']), g.changesRequested.map((p) => [p, 'changes requested']),
+    g.failing.filter((p) => !p.draft).map((p) => [p, 'checks failing']), g.approved.map((p) => [p, 'approved']),
+    g.assigned.map((p) => [p, 'open ' + days(p.createdAt)])).slice(0, 2);
+  if (top.length) html += '<div class="list rule" style="gap:10px">' + top.map(([p, why]) => '<div' + urlAttr(p.url) + '><div class="one-line name" style="font-weight:400">' + esc(p.title) + '</div><div class="small dim one-line">' + esc(p.repo + ', ' + why) + '</div></div>').join('') + '</div>';
+  el.innerHTML = html;
+}
+
+function paint() {
+  if (!state) return;
+  const now = Date.now() / 1000;
+  document.getElementById('headline').textContent = state.headline;
+  document.getElementById('date').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const stale = now - state.generatedAt > 120;
+  const left = state.leftOut ? ' ' + state.leftOut : '';
+  document.getElementById('synced').textContent = (stale ? 'Last synced at ' : 'Synced at ') + clock(state.generatedAt) + '.' + left;
+  renderNeeds(state.needsYou || []);
+  renderAgents(state.agents, now);
+  renderToday(state.today);
+  renderCanWait(state.canWait);
+  renderGitHub(state.github || { error: 'missing' });
+  report();
+}
+
+// Called by the Mac shell with a fresh state object.
+window.render = function (next) { state = next; paint(); };
+
+function open(url) {
+  if (!safeUrl(url)) return;
+  const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+  if (bridge) bridge.postMessage({ open: url }); else window.open(url, '_blank', 'noopener');
+}
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-url]'); if (t) open(t.dataset.url); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url]')) open(e.target.dataset.url); });
+
+// Tell the shell what actually reached the screen, so a broken render is detectable.
+function report() {
+  const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+  if (!bridge) return;
+  const overflow = [...document.querySelectorAll('section')].filter((s) => s.scrollHeight > s.clientHeight + 1).map((s) => s.id);
+  bridge.postMessage({ rendered: { at: Date.now() / 1000, headline: state.headline, needs: (state.needsYou || []).length, agents: state.agents.total, overflow: overflow, width: innerWidth, height: innerHeight } });
+}
+
+// The design is drawn for a 1440 by 900 canvas; larger screens scale it up, capped so text stays desk-sized.
+function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
+// With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
+function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
+addEventListener('resize', () => { fit(); size(); });
+fit(); size();
+setInterval(paint, 30000);
+
+// In a plain browser (no Mac shell) read state.json next to this page.
+if (!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard)) {
+  const pull = () => fetch('state.json', { cache: 'no-store' }).then((r) => r.json()).then(window.render).catch(() => {});
+  pull(); setInterval(pull, 20000);
+}
+</script>
+</body>
+</html>
