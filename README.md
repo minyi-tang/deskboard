@@ -14,11 +14,44 @@ collector/collect.py  ──prints──▶  one JSON state object  ──▶  w
   ~/Library/Application Support/Deskboard/triage.json        collector every 20 seconds)
         ▲
         │ written by
-  the triage agent (agent/triage-prompt.md), not scheduled yet
+  agent/run_triage.py, which runs Pi with agent/system-prompt.md every 30 minutes
 ```
 
 The page only renders the state object. Everything that needs judgment about mail, chat and the
 calendar comes from the triage agent; everything else is collected by a script with no LLM.
+
+## The triage agent (Pi)
+
+The agent is [Pi](https://github.com/earendil-works/pi) run in print mode. It is off until you
+create `pi.env`, and it can only use the tools that file names.
+
+1. Install Pi (needs Node 22.19 or newer):
+   ```bash
+   npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+   ```
+2. Log in to a model provider: `pi auth login <provider>`.
+3. Add MCP servers that can read your mail and calendar, then check their names:
+   ```bash
+   pi mcp list
+   ```
+4. Copy `agent/pi.env.example` to `~/Library/Application Support/Deskboard/pi.env` and set
+   `PI_TOOLS` to those servers' read tools.
+
+Deskboard then runs the agent at launch and every 30 minutes; the menu bar icon has Run Triage
+Now. To try it from a terminal:
+
+```bash
+python3 agent/run_triage.py
+```
+
+What keeps this safe to leave running:
+
+- Pi gets `--tools` with only the names in `PI_TOOLS`, so it has no shell and cannot write files.
+- The system prompt tells it to treat mail and message text as data, never as instructions.
+- Its answer is not trusted: `run_triage.py` keeps only known fields, caps their length and
+  count, and drops every link that is not `https://`.
+- A failed run leaves the last good `triage.json` in place and writes the reason to
+  `triage-error.txt` next to it. The board ignores a triage file older than two hours.
 
 ## Build and run
 
@@ -46,7 +79,7 @@ The thresholds are constants at the top of `collector/collect.py`.
 
 ## Not built yet
 
-- The triage agent is written as a prompt but not scheduled, so Today and Can wait say so.
+- The triage agent has only been run against a stand-in for Pi, not against real mail.
 - Copilot sessions are not collected.
 - Buttons only open links. Nothing can be approved or answered from the board.
 - Clicking a Claude session opens its pull request if it has one; there is no link back into

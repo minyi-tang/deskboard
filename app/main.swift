@@ -16,8 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var timer: Timer?
+    private var triageTimer: Timer?
     private var pageLoaded = false
     private var collecting = false
+    private var triaging = false
 
     private let resources = Bundle.main.resourceURL!
     private let support = FileManager.default.homeDirectoryForCurrentUser
@@ -51,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Deskboard")
         let menu = NSMenu()
         menu.addItem(withTitle: "Refresh Now", action: #selector(refresh), keyEquivalent: "r").target = self
+        menu.addItem(withTitle: "Run Triage Now", action: #selector(triage), keyEquivalent: "t").target = self
         toggleItem = menu.addItem(withTitle: "Hide Board", action: #selector(toggle), keyEquivalent: "h")
         toggleItem.target = self
         menu.addItem(.separator())
@@ -58,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem.menu = menu
 
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
+        triageTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.triage() }
+        triage()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -121,6 +126,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     return
                 }
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
+            }
+        }
+    }
+
+    // Runs the Pi triage agent. The script exits at once unless the user has created pi.env,
+    // so this does nothing until triage is switched on.
+    @objc private func triage() {
+        guard !triaging else { return }
+        triaging = true
+        let script = resources.appendingPathComponent("agent/run_triage.py").path
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", script]
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { process.waitUntilExit() }
+            DispatchQueue.main.async {
+                self?.triaging = false
+                self?.refresh()
             }
         }
     }

@@ -12,6 +12,8 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" app/main.swift 
 
 cp web/index.html "$APP/Contents/Resources/web/"
 cp collector/collect.py "$APP/Contents/Resources/collector/"
+mkdir -p "$APP/Contents/Resources/agent"
+cp agent/run_triage.py agent/system-prompt.md "$APP/Contents/Resources/agent/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
