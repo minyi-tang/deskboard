@@ -3,6 +3,7 @@
     collect            print the state object the page renders (no model)
     triage             run the agent's triage once and write triage.json
     recall <words>     search past Claude sessions (no model)
+    recall --mail <words>   ask the agent to search mail instead
     brief <subject>    ask the agent for the background on one thing
     config             print the settings in effect, and any warnings
     doctor             check each part of the setup and say how to fix it
@@ -21,7 +22,7 @@ import sys
 import time
 
 from deskboard import __version__, board, config, doctor, login_item, paths, permission_hook, recall
-from deskboard.agent import brief, pi, triage
+from deskboard.agent import brief, mail_search, pi, triage
 
 
 def parser():
@@ -40,6 +41,11 @@ def parser():
     r = sub.add_parser("recall", help="search past Claude sessions")
     r.add_argument("query", nargs="+")
     r.add_argument("--json", action="store_true", help="print JSON instead of text")
+    r.add_argument(
+        "--mail",
+        action="store_true",
+        help="search mail instead of sessions; needs the agent (see docs/agent.md)",
+    )
     b = sub.add_parser("brief", help="ask the agent for the background on one thing")
     b.add_argument("subject", nargs="+")
     sub.add_parser("config", help="print the settings in effect")
@@ -126,6 +132,8 @@ def main(argv=None):
         return 0
     elif args.command == "triage":
         return triage.run(settings)
+    elif args.command == "recall" and args.mail:
+        return mail_search.run(" ".join(args.query), settings, as_json=args.json)
     elif args.command == "recall":
         results = recall.search(" ".join(args.query), time.time(), settings)
         if args.json:
