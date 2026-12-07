@@ -193,8 +193,11 @@ def test_output_that_is_not_a_json_list_never_reaches_the_model(tool_env):
 
 
 @needs_node
-def test_a_failing_search_is_an_error_without_its_output(tool_env):
-    # A folder with no deskboard package in it: python exits with an error.
-    env = dict(tool_env, DESKBOARD_ROOT=os.path.dirname(pi.RECALL_EXTENSION))
-    seen = call_tool({"query": "budget"}, env)
+def test_a_failing_search_is_an_error_without_its_output(tmp_path, tool_env):
+    broken = tmp_path / "python3"
+    broken.write_text('#!/bin/sh\necho "[]"\necho "secret path" >&2\nexit 3\n')
+    broken.chmod(0o755)
+    seen = call_tool({"query": "budget"}, dict(tool_env, DESKBOARD_PYTHON=str(broken)))
+    assert seen["calls"][0]["command"] == str(broken)
     assert seen["error"] == "session search failed"
+    assert "result" not in seen
