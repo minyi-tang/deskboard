@@ -7,3 +7,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .claude/
+
+# Pictures from the layout check (DESKBOARD_PAGE_SHOTS)
+shots/
+page-screenshots/

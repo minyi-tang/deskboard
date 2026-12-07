@@ -38,7 +38,7 @@ For a change to `app/` or `web/`, also build and look at the result: `./build.sh
 
 ### Page tests
 
-`tests/page/` draws `web/index.html` in a headless browser and checks what reached the DOM: every panel the state asks for has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. Run them for any change to `web/` or to the state object. They need Playwright and a browser, which plain `pytest` does not, so set them up once:
+`tests/page/` draws `web/index.html` in a headless browser and checks what reached the DOM: every panel the state asks for has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It also measures the layout, see [below](#layout-check). Run them for any change to `web/` or to the state object. They need Playwright and a browser, which plain `pytest` does not, so set them up once:
 
 ```bash
 .venv/bin/pip install -e ".[page]"
@@ -61,6 +61,23 @@ DESKBOARD_PAGE_BROWSER=webkit .venv/bin/pytest tests/page
 Without Playwright or the browser, the browser tests are skipped (plain `pytest` says so) and only the checks on the scenarios run. Set `DESKBOARD_PAGE_TESTS=1`, as CI does, to make a missing browser a failure instead.
 
 The states come from `tests/page/states.py`, which runs the real pipeline over made-up session logs, a made-up GitHub answer and a made-up triage, so they cannot drift from what the page is really given. A new panel, a new empty state or a new field the page shows gets a scenario there; `tests/page/test_states.py` lists the situations the scenarios must cover. Assert what the page must do, not its wording or layout.
+
+#### Layout check
+
+`tests/page/test_layout.py` draws every scenario in every theme at four window sizes, from 1280 by 720 to 2560 by 1440, and measures where things landed. It fails, naming the panel and the size, when:
+
+- the header or a panel leaves the window, covers another panel, or stops short of the bottom of the board;
+- anything inside a panel is cut off by it.
+
+A panel may shorten what it shows in two ways only, and the page has to say so itself: an ellipsis or a line clamp on a line of text, or whole rows left out and counted (`2 more`). So a list that can outgrow its panel hides the rows that do not fit, as `fitRows` and `fitTodos` in the page do, and never lets the panel clip them.
+
+The check compares boxes, not pictures. Fonts differ between a Mac and the Linux machines CI runs on, so a stored picture would fail without anything being wrong; a box that leaves its panel is wrong with any font. To look at the boards yourself, name a folder for the pictures:
+
+```bash
+DESKBOARD_PAGE_SHOTS=shots .venv/bin/pytest tests/page/test_layout.py
+```
+
+That saves every theme at 1440 by 900, the default theme at the other sizes, and any board that failed with a red outline around what is wrong (`...-FAILED.png`). CI saves the same pictures as the `page-screenshots-webkit` and `page-screenshots-chromium` artifacts of the Page Test run, on success and on failure, so a reviewer of a change to the page can open them.
 
 ## Code
 
