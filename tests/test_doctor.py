@@ -1,0 +1,302 @@
+import json
+
+import pytest
+
+from deskboard import cli, config, doctor
+
+MODELS = "provider   model   context\nanthropic  sonnet  200K\n"
+
+
+class FakeTools:
+    """Stands in for gh and pi: answers by the words after the binary, and records each call."""
+
+    def __init__(self, answers=None, missing=()):
+        self.answers = {
+            "gh auth status": (0, "Logged in as someone, token gho_SECRET"),
+            "pi --version": (0, "1.0.0"),
+            "pi --offline --list-models": (0, MODELS),
+            "pi mcp list --json": (0, servers(server("gmail"), server("calendar"))),
+        }
+        self.answers.update(answers or {})
+        self.missing = set(missing)
+        self.calls = []
+
+    def which(self, name, settings):
+        return None if name in self.missing else "/fake/bin/" + name
+
+    def runner(self, args, timeout=20):
+        assert args[0].startswith("/fake/bin/")
+        key = " ".join([args[0].rsplit("/", 1)[1]] + args[1:])
+        self.calls.append(key)
+        return self.answers[key]
+
+
+def server(name, state="connected", tools=("search_threads", "list_events"), **extra):
+    report = {"name": name, "enabled": True, "state": state, "tools": list(tools)}
+    report.update(extra)
+    return report
+
+
+def servers(*reports):
+    return json.dumps({"servers": list(reports), "errors": []})
+
+
+@pytest.fixture
+def folders(tmp_path):
+    (tmp_path / "claude").mkdir()
+    (tmp_path / "copilot").mkdir()
+    return tmp_path
+
+
+def settings_for(folders, **agent):
+    cfg, warnings = config.from_dict(
+        {
+            "sources": {
+                "claude_sessions": {"projects_dir": str(folders / "claude")},
+                "copilot_sessions": {"sessions_dir": str(folders / "copilot")},
+            },
+            "agent": dict({"enabled": True}, **agent),
+        }
+    )
+    assert warnings == []
+    return cfg
+
+
+def check(settings, tools=None, warnings=(), version=(3, 12, 0)):
+    tools = tools or FakeTools()
+    results = doctor.check(
+        settings, list(warnings), runner=tools.runner, which=tools.which, version=version
+    )
+    return {r["name"]: (r["status"], r["detail"]) for r in results}
+
+
+def test_a_complete_setup_is_all_ok_and_exits_zero(folders):
+    tools = FakeTools()
+    lines = []
+    code = doctor.run(
+        settings_for(folders),
+        [],
+        out=lines.append,
+        runner=tools.runner,
+        which=tools.which,
+        version=(3, 13, 1),
+    )
+    assert code == 0
+    assert [line.split()[0] for line in lines[:-1]] == ["ok"] * 9
+    assert lines[0].split() == ["ok", "Python", "3.13"]
+    assert lines[-1] == "Everything that is switched on is ready."
+
+
+def test_an_old_python_is_a_fix(folders):
+    status, detail = check(settings_for(folders), version=(3, 10, 4))["Python"]
+    assert status == "fix"
+    assert "3.10 is too old" in detail and "3.11" in detail
+
+
+def test_config_warnings_are_notes_not_failures(folders):
+    results = check(settings_for(folders), warnings=["unknown setting board.colour"])
+    assert results["Config"] == ("note", "config.toml: unknown setting board.colour")
+    assert "fix" not in [status for status, _ in results.values()]
+
+
+def test_a_missing_session_folder_is_a_note_and_a_disabled_source_is_off(folders):
+    settings = settings_for(folders)
+    settings["sources"]["claude_sessions"]["projects_dir"] = str(folders / "nowhere")
+    settings["sources"]["copilot_sessions"]["enabled"] = False
+    results = check(settings)
+    assert results["Claude sessions"][0] == "note"
+    assert "sources.claude_sessions.projects_dir" in results["Claude sessions"][1]
+    assert results["Copilot sessions"] == ("off", "sources.copilot_sessions.enabled is false")
+
+
+def test_github_missing_signed_out_and_unreachable(folders):
+    settings = settings_for(folders)
+    assert check(settings, FakeTools(missing=["gh"]))["GitHub"] == (
+        "fix",
+        "gh was not found; run: brew install gh",
+    )
+    signed_out = FakeTools({"gh auth status": (1, "")})
+    assert check(settings, signed_out)["GitHub"] == (
+        "fix",
+        "gh is not signed in; run: gh auth login",
+    )
+    assert check(settings, FakeTools({"gh auth status": (None, "")}))["GitHub"][0] == "fix"
+
+
+def test_github_is_not_called_when_the_source_is_off(folders):
+    settings = settings_for(folders)
+    settings["sources"]["github"]["enabled"] = False
+    tools = FakeTools()
+    assert check(settings, tools)["GitHub"][0] == "off"
+    assert "gh auth status" not in tools.calls
+
+
+def test_pi_missing_stops_the_agent_checks(folders):
+    tools = FakeTools(missing=["pi"])
+    results = check(settings_for(folders), tools)
+    assert results["Pi"][0] == "fix"
+    assert "npm install -g @earendil-works/pi-coding-agent" in results["Pi"][1]
+    assert "Pi provider" not in results
+    assert [c for c in tools.calls if c.startswith("pi")] == []
+
+
+def test_pi_that_does_not_start_is_a_fix(folders):
+    results = check(settings_for(folders), FakeTools({"pi --version": (127, "")}))
+    assert results["Pi"] == (
+        "fix",
+        "pi is installed but does not start; it needs Node 22.19 or newer",
+    )
+    assert "Pi provider" not in results
+
+
+def test_provider_with_no_model_set_reads_the_model_list(folders):
+    none = "No models available. Use /login to log into a provider.\n"
+    results = check(settings_for(folders), FakeTools({"pi --offline --list-models": (0, none)}))
+    assert results["Pi provider"] == (
+        "fix",
+        "no provider is signed in; run: pi auth login anthropic",
+    )
+    assert check(settings_for(folders))["Pi provider"][0] == "ok"
+
+
+def test_provider_with_a_model_set_asks_pi_without_refreshing(folders):
+    key = "pi auth check --model openai/gpt-x --json --no-refresh"
+    settings = settings_for(folders, model="openai/gpt-x")
+    ready = FakeTools({key: (0, '{"status":"ready"}')})
+    assert check(settings, ready)["Pi provider"][0] == "ok"
+    assert key in ready.calls
+    assert all("--credentials" not in call and "print-" not in call for call in ready.calls)
+    not_ready = FakeTools({key: (1, '{"status":"not_ready"}')})
+    assert check(settings, not_ready)["Pi provider"] == (
+        "fix",
+        "not signed in; run: pi auth login openai",
+    )
+    invalid = FakeTools({key: (2, '{"status":"invalid"}')})
+    assert "provider/model" in check(settings, invalid)["Pi provider"][1]
+
+
+def test_needed_servers_come_from_the_allowlist():
+    tools = "read, mcp__gmail__search_threads,mcp__gmail__get_thread,mcp__calendar__*,mcp__*"
+    assert doctor.needed_servers(tools) == {
+        "gmail": ["search_threads", "get_thread"],
+        "calendar": ["*"],
+    }
+
+
+def test_each_mcp_server_state_has_its_own_fix(folders):
+    listing = servers(
+        server("gmail", state="needs-auth", tools=()),
+        server("slack", state="disconnected", tools=(), error="token xoxb-SECRET rejected"),
+        server("teams", state="disabled", enabled=False, tools=()),
+        server("drive", state="needs-auth", tools=(), authProvider="google"),
+    )
+    tools = FakeTools({"pi mcp list --json": (1, listing)})
+    allow = "mcp__gmail__*,mcp__calendar__*,mcp__slack__*,mcp__teams__*,mcp__drive__*"
+    results = check(settings_for(folders, tools=allow), tools)
+    assert results["MCP gmail"] == ("fix", "needs sign-in; run: pi mcp login gmail")
+    assert results["MCP calendar"][0] == "fix"
+    assert "pi mcp add calendar --url <url>" in results["MCP calendar"][1]
+    assert results["MCP slack"] == ("fix", "did not connect; run: pi mcp list")
+    assert "disabled" in results["MCP teams"][1]
+    assert results["MCP drive"][0] == "fix" and "google" not in results["MCP drive"][1]
+
+
+def test_a_named_tool_the_server_does_not_offer_is_a_fix(folders):
+    allow = "mcp__gmail__search_threads,mcp__gmail__send_everything,mcp__calendar__list_*"
+    results = check(settings_for(folders, tools=allow))
+    assert results["MCP gmail"][0] == "fix"
+    assert "mcp__gmail__send_everything" not in results["MCP gmail"][1]
+    assert "send_everything" in results["MCP gmail"][1]
+    assert results["MCP calendar"] == ("ok", "connected, 2 tools")
+
+
+def test_an_unreadable_server_list_and_an_empty_allowlist(folders):
+    broken = FakeTools({"pi mcp list --json": (1, "not json")})
+    assert check(settings_for(folders), broken)["MCP servers"][0] == "fix"
+    results = check(settings_for(folders, tools="  "))
+    assert results["Agent tools"][0] == "fix"
+    assert not [name for name in results if name.startswith("MCP")]
+    assert check(settings_for(folders, tools="read"))["MCP servers"][0] == "note"
+
+
+def test_a_server_name_that_is_not_plain_is_never_put_in_a_command(folders):
+    results = check(settings_for(folders, tools="mcp__x;rm -rf ~__*"))
+    detail = results["MCP x;rm -rf ~"][1]
+    assert "pi mcp add <server>" in detail and "rm" not in detail
+
+
+def test_with_the_agent_off_missing_parts_are_notes_and_the_exit_code_is_zero(folders):
+    tools = FakeTools({"pi mcp list --json": (0, servers())}, missing=[])
+    lines = []
+    code = doctor.run(
+        settings_for(folders, enabled=False),
+        [],
+        out=lines.append,
+        runner=tools.runner,
+        which=tools.which,
+        version=(3, 12, 0),
+    )
+    assert code == 0
+    statuses = [line.split()[0] for line in lines[:-1]]
+    assert "fix" not in statuses and "off" in statuses
+    assert any(line.startswith("note") and "pi mcp add gmail" in line for line in lines)
+
+
+def test_anything_missing_for_an_enabled_feature_exits_one(folders):
+    tools = FakeTools({"gh auth status": (1, "")}, missing=["pi"])
+    lines = []
+    code = doctor.run(
+        settings_for(folders),
+        [],
+        out=lines.append,
+        runner=tools.runner,
+        which=tools.which,
+        version=(3, 12, 0),
+    )
+    assert code == 1
+    assert lines[-1] == "2 to fix."
+
+
+def test_nothing_a_tool_prints_reaches_the_output(folders):
+    listing = servers(
+        server("gmail", state="disconnected", tools=(), error="Bearer SECRET"),
+        server("calendar", tools=("SECRET_tool",)),
+    )
+    tools = FakeTools(
+        {
+            "gh auth status": (0, "SECRET"),
+            "pi --version": (0, "SECRET"),
+            "pi --offline --list-models": (0, "provider SECRET\n"),
+            "pi mcp list --json": (1, listing),
+        }
+    )
+    lines = []
+    doctor.run(
+        settings_for(folders),
+        [],
+        out=lines.append,
+        runner=tools.runner,
+        which=tools.which,
+        version=(3, 12, 0),
+    )
+    assert "SECRET" not in "\n".join(lines)
+
+
+def test_run_command_reports_a_tool_that_cannot_run(tmp_path, support):
+    assert doctor.run_command([str(tmp_path / "no-such-tool"), "status"]) == (None, "")
+
+
+def test_the_cli_runs_doctor(folders, support, monkeypatch, capsys):
+    path = folders / "config.toml"
+    path.write_text(
+        '[sources.claude_sessions]\nprojects_dir = "%s"\n'
+        '[sources.copilot_sessions]\nenabled = false\n'
+        "[sources.github]\nenabled = false\n" % (folders / "claude")
+    )
+    tools = FakeTools(missing=["pi"])
+    monkeypatch.setattr(doctor, "find_tool", tools.which)
+    monkeypatch.setattr(doctor, "run_command", tools.runner)
+    assert cli.main(["--config", str(path), "doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "off   GitHub" in out and "note  Pi" in out
+    assert tools.calls == []

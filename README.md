@@ -82,6 +82,12 @@ python3 -m deskboard brief "Dana's question about the Q3 budget"
 
 It runs on Pi with a tool allowlist, read-only, and nothing it returns reaches the board unvalidated. Setup is in [docs/agent.md](docs/agent.md).
 
+Setup has several parts: Python, the `gh` login, Pi, its provider login and its MCP servers. To check them all, and get the command that fixes each one that is missing:
+
+```bash
+python3 -m deskboard doctor
+```
+
 ## Status
 
 Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.

@@ -5,6 +5,7 @@
     recall <words>     search past Claude sessions (no model)
     brief <subject>    ask the agent for the background on one thing
     config             print the settings in effect, and any warnings
+    doctor             check each part of the setup and say how to fix it
     login-item <on|off|status>   open the app when you log in (off by default)
     hook install       add the Claude Code hook that records permission prompts
     hook remove        take that hook out again
@@ -19,7 +20,7 @@ import json
 import sys
 import time
 
-from deskboard import __version__, board, config, login_item, paths, permission_hook, recall
+from deskboard import __version__, board, config, doctor, login_item, paths, permission_hook, recall
 from deskboard.agent import brief, pi, triage
 
 
@@ -42,6 +43,7 @@ def parser():
     b = sub.add_parser("brief", help="ask the agent for the background on one thing")
     b.add_argument("subject", nargs="+")
     sub.add_parser("config", help="print the settings in effect")
+    sub.add_parser("doctor", help="check the setup and say how to fix what is missing")
     li = sub.add_parser("login-item", help="open the app when you log in (off by default)")
     li.add_argument("action", choices=["on", "off", "status"])
     li.add_argument(
@@ -138,6 +140,8 @@ def main(argv=None):
             print(str(exc), file=sys.stderr)
             return 1
         return 0
+    elif args.command == "doctor":
+        return doctor.run(settings, warnings)
     else:
         json.dump({"config": settings, "warnings": warnings}, sys.stdout, indent=2)
         return 0
