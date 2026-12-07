@@ -9,18 +9,39 @@ change with it.
 import time
 
 from deskboard import paths
-from deskboard.sources import claude_sessions, github
+from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import triage as triage_source
 from deskboard.text import clip, count_word, https, minutes
 
 WARNING_CHARS = 200
 FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
+# Every source that fills the Agents panel. Each returns the same three lanes.
+SESSION_SOURCES = ("claude_sessions", "copilot_sessions")
+
+
+def merge_lanes(results):
+    """One set of lanes from several session sources, ordered as the panel shows them."""
+    lanes = {"waiting": [], "running": [], "done": []}
+    for result in results:
+        for name in lanes:
+            lanes[name].extend(result.get(name) or [])
+    # Longest wait first.
+    lanes["waiting"].sort(key=lambda s: s.get("since", 0))
+    # Quiet sessions first: those are the ones that may have died.
+    lanes["running"].sort(key=lambda s: (-(s.get("quietFor") or 0), -s.get("lastAt", 0)))
+    lanes["done"].sort(key=lambda s: -s.get("finishedAt", 0))
+    return lanes
+
+
+def agents_enabled(config):
+    return any(config["sources"][name]["enabled"] for name in SESSION_SOURCES)
 
 
 def agent_items(agents, now):
     items = []
     for s in agents["waiting"]:
-        where = "Claude in %s" % s["repo"] if s.get("repo") else "A Claude session"
+        tool = s.get("tool") or "Claude"
+        where = "%s in %s" % (tool, s["repo"]) if s.get("repo") else "A %s session" % tool
         paused = minutes(now - s.get("since", now))
         # Answering happens in the session, so that is where Open goes; the pull
         # request link is only the fallback for a session the shell cannot open.
@@ -123,7 +144,7 @@ def headline(needs, agents):
 def visible_panels(config):
     """The panels to draw: the user's list minus those whose source is off."""
     panels = list(config["board"]["panels"])
-    if not config["sources"]["claude_sessions"]["enabled"] and "agents" in panels:
+    if not agents_enabled(config) and "agents" in panels:
         panels.remove("agents")
     if not config["sources"]["github"]["enabled"] and "github" in panels:
         panels.remove("github")
@@ -152,7 +173,7 @@ def assemble(agents, gh, triage, now, config, warnings=()):
         "canWait": triage.get("canWait"),
         "leftOut": triage.get("leftOut"),
         "sources": {
-            "agents": config["sources"]["claude_sessions"]["enabled"],
+            "agents": agents_enabled(config),
             "github": not gh.get("disabled") and "error" not in gh,
             "triage": bool(triage),
         },
@@ -180,7 +201,12 @@ def build_state(config, warnings=(), now=None):
     now = time.time() if now is None else now
     support = paths.support_dir()
     sources = config["sources"]
-    agents = claude_sessions.collect(now, sources["claude_sessions"], support)
+    agents = merge_lanes(
+        [
+            claude_sessions.collect(now, sources["claude_sessions"], support),
+            copilot_sessions.collect(now, sources["copilot_sessions"]),
+        ]
+    )
     gh = github.collect(now, sources["github"], support)
     triage = triage_source.load(now, config["agent"]["triage_ttl_hours"], support)
     return assemble(agents, gh, triage, now, config, warnings)

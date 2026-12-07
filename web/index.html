@@ -236,19 +236,19 @@ function renderAgents(a, now) {
 
   const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
     (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
-    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc((s.tool || 'Agent') + ': ' + s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
     'Nothing is waiting on you.');
 
   const running = lane('running', 'Running', () => '<span class="dot run" aria-hidden="true"></span>', a.running, 7,
     (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
       + '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([s.repo || s.tool, quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
+    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([where(s), quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
     'No agents are running.');
 
   const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
     (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
       + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note || s.repo || s.tool) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
     'Nothing finished in the last few hours.');
 
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';

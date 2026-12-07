@@ -26,7 +26,7 @@ def test_collect_prints_one_json_state_object(config_file, capsys):
 def test_collect_carries_config_warnings_to_the_page(tmp_path, support, capsys):
     path = tmp_path / "config.toml"
     path.write_text(
-        '[board]\naccent = "tomato"\n[sources.github]\nenabled = false\n[sources.claude_sessions]\nenabled = false\n'
+        '[board]\naccent = "tomato"\n[sources.github]\nenabled = false\n[sources.claude_sessions]\nenabled = false\n[sources.copilot_sessions]\nenabled = false\n'
     )
     assert cli.main(["--config", str(path), "collect"]) == 0
     state = json.loads(capsys.readouterr().out)
