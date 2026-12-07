@@ -68,6 +68,7 @@ DEFAULTS = {
     "recall": {
         "window_days": 30.0,
         "limit": 8,
+        "index": True,
     },
 }
 
