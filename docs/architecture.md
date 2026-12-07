@@ -10,6 +10,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
   copilot_sessions     │
   github               ├──▶ board ──▶ state object ──▶ page ──▶ Mac shell
   triage (file) ◀──┐   │    (rank)      (JSON)        (render)   (window, timers)
+  todo (file)      │   │
                    │   │
  agent ────────────┘   │
   pi · triage · brief  │
@@ -47,6 +48,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | File | Written by | Purpose |
 |---|---|---|
 | `config.toml` | the user | Settings; see [customization.md](customization.md) |
+| `todo.md` | the user | Their own to-dos, one `- [ ] thing` per line; read by the to-do source, never written (`sources.todo.path` can name another file) |
 | `github.json` | GitHub source | Cache of the last good answer |
 | `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run. The triage source reads it for the Today panel |
@@ -67,6 +69,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
+| `todos` | list or null | The user's open to-dos from `todo.md`, as plain strings in file order; null when `sources.todo` is off. Drawn in the Today panel |
 | `canWait` | list or null | Items the agent judged not urgent |
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
 | `triage` | object or null | `{generatedAt, error}`: when the agent last read mail (epoch seconds, kept after the triage itself is too old to show, or null) and why its last run failed (one line, or null). Null while the agent is off |
@@ -80,6 +83,8 @@ A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on
 `session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
 
 `triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
+
+`todos` comes from `sources/todo.py`, which reads the file on every collect, so checking a line off (`- [x]`) or deleting it removes it at the next refresh. Only lines of the form `- [ ] thing` count (`*` and `+` bullets and indented lines too); everything else in the file is ignored. The list is capped at 50 items of 120 characters, and the page shows as many as the Today panel has room for, with a count of the rest. To-dos are the user's own notes: they are not ranked into `needsYou` and do not change the headline.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
 

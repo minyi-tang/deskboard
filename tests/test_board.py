@@ -172,6 +172,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "agents",
         "github",
         "today",
+        "todos",
         "canWait",
         "leftOut",
         "triage",
@@ -191,6 +192,7 @@ def test_assemble_fills_every_field_the_page_reads():
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
     assert state["triage"] is None
+    assert state["todos"] is None
 
 
 def test_the_triage_age_and_last_error_reach_the_page_only_while_the_agent_is_on(support, settings):

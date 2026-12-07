@@ -44,6 +44,10 @@ DEFAULTS = {
             "refresh_seconds": 300.0,
             "group_failing_above": 2,
         },
+        "todo": {
+            "enabled": True,
+            "path": "",
+        },
     },
     "agent": {
         "enabled": False,

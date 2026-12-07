@@ -9,7 +9,7 @@ change with it.
 import time
 
 from deskboard import paths
-from deskboard.sources import claude_sessions, copilot_sessions, github
+from deskboard.sources import claude_sessions, copilot_sessions, github, todo
 from deskboard.sources import triage as triage_source
 from deskboard.text import clip, count_word, https, minutes
 
@@ -151,7 +151,7 @@ def visible_panels(config):
     return panels
 
 
-def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None):
+def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None, todos=None):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
         agents, gh, triage, now, config["sources"]["github"]["group_failing_above"]
@@ -170,6 +170,8 @@ def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None):
         "agents": dict(agents, total=sum(len(v) for v in agents.values()), repos=len(repos)),
         "github": gh,
         "today": triage.get("today"),
+        # The user's own list. It sits in Today and never counts as needing them.
+        "todos": todos,
         "canWait": triage.get("canWait"),
         "leftOut": triage.get("leftOut"),
         # When mail was last read and why the last try failed; null while the agent is off.
@@ -214,4 +216,5 @@ def build_state(config, warnings=(), now=None):
     triage = triage_source.fresh(last, now, config["agent"]["triage_ttl_hours"])
     # With the agent off nothing reads mail, so there is no age or failure to report.
     status = triage_source.status(last, support) if config["agent"]["enabled"] else None
-    return assemble(agents, gh, triage, now, config, warnings, status)
+    todos = todo.collect(now, sources["todo"], support)
+    return assemble(agents, gh, triage, now, config, warnings, status, todos)
