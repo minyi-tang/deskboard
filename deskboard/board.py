@@ -178,7 +178,7 @@ def build_state(config, warnings=(), now=None):
     now = time.time() if now is None else now
     support = paths.support_dir()
     sources = config["sources"]
-    agents = claude_sessions.collect(now, sources["claude_sessions"])
+    agents = claude_sessions.collect(now, sources["claude_sessions"], support)
     gh = github.collect(now, sources["github"], support)
     triage = triage_source.load(now, config["agent"]["triage_ttl_hours"], support)
     return assemble(agents, gh, triage, now, config, warnings)
