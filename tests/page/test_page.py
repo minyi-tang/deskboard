@@ -155,6 +155,24 @@ def test_markup_in_a_title_is_shown_as_text(name, built, page_board):
     assert states.HOSTILE_LINK in seen["urls"]
 
 
+def test_a_count_that_is_not_a_number_is_drawn_as_zero(built, page_board):
+    before = page_board.look()
+    state = copy.deepcopy(built["busy"])
+    for key in ("openPRs", "reviewRequestedCount", "assignedCount"):
+        state["github"][key] = states.HOSTILE
+    state["agents"]["total"] = states.HOSTILE
+    state["agents"]["repos"] = states.HOSTILE
+    for lane in ("waiting", "running", "done"):
+        for session in state["agents"].get(lane) or []:
+            session["step"], session["total"] = states.HOSTILE, states.HOSTILE
+    page_board.render(state)
+    page_board.page.wait_for_timeout(200)
+    seen = page_board.look()
+    assert_no_markup_got_through(seen, before)
+    assert states.HOSTILE not in seen["panels"]["github"]["text"]
+    assert states.HOSTILE not in seen["panels"]["agents"]["text"]
+
+
 @pytest.mark.parametrize("link", [states.HOSTILE_LINK, states.SCRIPT_LINK], ids=["https", "script"])
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_page_holds_when_the_pipeline_lets_anything_through(name, link, built, page_board):

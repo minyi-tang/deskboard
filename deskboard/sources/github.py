@@ -68,6 +68,12 @@ def query(now):
     return QUERY.replace("SINCE", since.strftime("%Y-%m-%d"))
 
 
+def count_of(search):
+    """GitHub's count for a search as a whole number; anything else is 0."""
+    count = search.get("issueCount")
+    return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0
+
+
 def summarize(data, now):
     """The GraphQL ``data`` object reduced to what the board shows."""
     failing, changes, approved, drafts = [], [], [], 0
@@ -85,15 +91,15 @@ def summarize(data, now):
             approved.append(item(node))
     return {
         "fetchedAt": now,
-        "openPRs": data["mine"]["issueCount"],
+        "openPRs": count_of(data["mine"]),
         "drafts": drafts,
         "failing": failing,
         "changesRequested": changes,
         "approved": approved,
         "reviewRequested": [item(n) for n in data["review"]["nodes"] if n],
-        "reviewRequestedCount": data["review"]["issueCount"],
+        "reviewRequestedCount": count_of(data["review"]),
         "assigned": [item(n) for n in data["assigned"]["nodes"] if n],
-        "assignedCount": data["assigned"]["issueCount"],
+        "assignedCount": count_of(data["assigned"]),
         # Not drawn in the GitHub panel: the end-of-day note lists what was merged today.
         "merged": [merged_item(n) for n in (data.get("merged") or {}).get("nodes") or [] if n],
     }

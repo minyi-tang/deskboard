@@ -329,3 +329,31 @@ def test_subjects_are_the_session_the_mail_and_the_pull_request_titles():
     needs = board.build_needs_you(agents, gh, triage, NOW, touched=touched)
     assert [n["lastTouched"] for n in needs] == [None, None, touched[("Add cache", None)], None]
     assert all("about" not in n for n in needs)
+
+
+def test_a_sentence_without_spaces_is_searched_by_its_two_character_pieces():
+    assert last_touched.key_words("修复登录页面的缓存问题") == [
+        "修复",
+        "登录",
+        "页面",
+        "面的",
+        "缓存",
+        "问题",
+    ]
+    # Latin words inside such a sentence stay whole.
+    assert last_touched.key_words("看到github的问题") == ["看到", "github", "的问题"]
+    # Short runs are words already.
+    assert last_touched.key_words("看一下 预算 的邮件") == ["看一下", "预算", "的邮件"]
+
+
+def test_a_chinese_subject_finds_the_session_that_said_it(projects, support, settings):
+    subject = ("修复登录页面的缓存问题", None)
+    past(projects, "cache", "帮我修复登录页面的缓存问题,用户反馈很多", title="登录缓存")
+    past(projects, "other", "修复首页的样式,和登录没有关系")
+    assert find(subject, settings, support)["title"] == "登录缓存"
+
+
+def test_a_chinese_subject_with_scattered_words_names_nothing(projects, support, settings):
+    subject = ("修复登录页面的缓存问题", None)
+    past(projects, "other", "修复首页的样式,顺便看看问题", title="首页")
+    assert find(subject, settings, support) is None

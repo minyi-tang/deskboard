@@ -120,3 +120,16 @@ def test_disabled_source_never_fetches(tmp_path):
 
     off = dict(SETTINGS, enabled=False)
     assert github.collect(NOW, off, str(tmp_path), fetcher=boom) == {"disabled": True}
+
+
+def test_counts_that_are_not_whole_numbers_become_zero():
+    answer = data()
+    answer["mine"]["issueCount"] = "<img src=x onerror=alert(1)>"
+    answer["review"]["issueCount"] = True
+    answer["assigned"]["issueCount"] = -3
+    summary = github.summarize(answer, NOW)
+    assert (summary["openPRs"], summary["reviewRequestedCount"], summary["assignedCount"]) == (
+        0,
+        0,
+        0,
+    )
