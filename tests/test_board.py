@@ -174,6 +174,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "today",
         "canWait",
         "leftOut",
+        "triage",
         "sources",
         "board",
         "timers",
@@ -189,6 +190,29 @@ def test_assemble_fills_every_field_the_page_reads():
     assert state["timers"] == {"refreshSeconds": 20.0, "triageMinutes": 30.0}
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
+    assert state["triage"] is None
+
+
+def test_the_triage_age_and_last_error_reach_the_page_only_while_the_agent_is_on(support, settings):
+    with open(support + "/triage.json", "w") as f:
+        f.write('{"generatedAt": %d, "today": {"next": []}}' % (NOW - 2400))
+    with open(support + "/triage-error.txt", "w") as f:
+        f.write("2026-01-01T09:00:00  PiError: pi exited with 1: not logged in\n")
+    settings["sources"]["github"]["enabled"] = False
+    # Off: the last triage is still drawn, with nothing said about mail.
+    state = board.build_state(settings, now=NOW)
+    assert state["triage"] is None and state["today"] == {"next": []}
+    settings["agent"]["enabled"] = True
+    state = board.build_state(settings, now=NOW)
+    assert state["triage"] == {
+        "generatedAt": NOW - 2400,
+        "error": "pi exited with 1: not logged in",
+    }
+    # Past the TTL the triage is dropped, and its age and the reason stay.
+    state = board.build_state(settings, now=NOW + 3 * 3600)
+    assert state["today"] is None and state["sources"]["triage"] is False
+    assert state["triage"]["generatedAt"] == NOW - 2400
+    assert state["triage"]["error"] == "pi exited with 1: not logged in"
 
 
 def test_the_agents_headline_is_used_unless_a_session_is_blocked():

@@ -49,7 +49,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `config.toml` | the user | Settings; see [customization.md](customization.md) |
 | `github.json` | GitHub source | Cache of the last good answer |
 | `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
-| `triage-error.txt` | agent | Why the last triage failed, removed on the next good run |
+| `triage-error.txt` | agent | Why the last triage failed, removed on the next good run. The triage source reads it for the Today panel |
 | `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
@@ -69,6 +69,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `today` | object or null | `{now, next}` from the agent's triage |
 | `canWait` | list or null | Items the agent judged not urgent |
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
+| `triage` | object or null | `{generatedAt, error}`: when the agent last read mail (epoch seconds, kept after the triage itself is too old to show, or null) and why its last run failed (one line, or null). Null while the agent is off |
 | `sources` | object | Which sources are connected: `agents` (any session source is on), `github`, `triage` |
 | `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
@@ -77,6 +78,8 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
 
 `session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
+
+`triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
 
