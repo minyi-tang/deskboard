@@ -230,3 +230,25 @@ def test_timers_carry_the_configured_intervals_to_the_shell():
     # The shell only ever sees validated values: the too-short triage interval is raised.
     assert state["timers"] == {"refreshSeconds": 60.0, "triageMinutes": 5.0}
     assert state["warnings"] == ["agent.triage_minutes must be between 5 and 1440; using 5"]
+
+
+def test_config_mistakes_reach_the_page_as_short_plain_lines():
+    overrides = {"board": {"accent": "orange", "panels": ["today", "<b>nope</b>"]}, "themes": 1}
+    cfg, warnings = config.from_dict(overrides)
+    state = board.assemble(EMPTY, {}, None, NOW, cfg, warnings)
+    assert state["warnings"] == [
+        "unknown setting themes",
+        "board.panels: no panel named <b>nope</b>",
+        "board.accent must look like #D97757; using the default",
+    ]
+    assert state["board"]["accent"] == "#D97757"
+
+
+def test_a_long_or_empty_warning_is_clipped_or_dropped():
+    cfg, _ = config.from_dict({})
+    long = "config.toml could not be read: " + "x\n" * 400
+    state = board.assemble(EMPTY, {}, None, NOW, cfg, [long, "", "ok"])
+    assert len(state["warnings"]) == 2
+    assert len(state["warnings"][0]) <= board.WARNING_CHARS
+    assert "\n" not in state["warnings"][0] and state["warnings"][0].endswith("…")
+    assert state["warnings"][1] == "ok"

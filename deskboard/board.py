@@ -13,6 +13,7 @@ from deskboard.sources import claude_sessions, github
 from deskboard.sources import triage as triage_source
 from deskboard.text import clip, count_word, https, minutes
 
+WARNING_CHARS = 200
 FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
 
 
@@ -169,7 +170,8 @@ def assemble(agents, gh, triage, now, config, warnings=()):
             "refreshSeconds": config["board"]["refresh_seconds"],
             "triageMinutes": config["agent"]["triage_minutes"],
         },
-        "warnings": list(warnings),
+        # One line each on the page: a long parser message or path must not flood it.
+        "warnings": [clip(w, WARNING_CHARS) for w in warnings if w],
     }
 
 
