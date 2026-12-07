@@ -113,6 +113,30 @@ Only point these at fonts you have the right to use, and do not add font files t
 | `window_days` | `30` | How far back session search looks |
 | `limit` | `8` | Most sessions returned |
 
+## Launch at login
+
+Off by default. To have the board open when you log in to your Mac, click the Deskboard item in the menu bar and choose **Launch at Login**. A tick beside it means it is on; choose it again to turn it off.
+
+The same switch from a terminal:
+
+```bash
+python3 -m deskboard login-item on --app /path/to/Deskboard.app
+```
+
+```bash
+python3 -m deskboard login-item status
+```
+
+```bash
+python3 -m deskboard login-item off
+```
+
+How it works: turning it on writes one file, `~/Library/LaunchAgents/local.deskboard.login.plist`, which tells macOS to open the app at login. Turning it off deletes that file, and deleting it by hand does the same. Neither starts or quits the board that is running now; the change applies from the next login. macOS may show a "Background Items Added" notice the first time, and lists the item under System Settings > General > Login Items, where it can also be switched off.
+
+The file names the app by its full path. If you move `Deskboard.app`, the tick in the menu goes away because the file still names the old place: choose **Launch at Login** again and it is rewritten for where the app is now. Rebuilding with `./build.sh` keeps the path, so nothing needs redoing.
+
+This is not a `config.toml` setting, because the file above is the whole state.
+
 ## What is not configurable yet
 
 Panel order and size. See ROADMAP.md.

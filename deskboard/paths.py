@@ -17,3 +17,14 @@ def support_dir():
 
 def config_path():
     return os.path.join(support_dir(), "config.toml")
+
+
+def launch_agents_dir():
+    """Where macOS looks for per-user login jobs.
+
+    DESKBOARD_LAUNCH_AGENTS overrides it, so tests and CI never write a real login item.
+    """
+    override = os.environ.get("DESKBOARD_LAUNCH_AGENTS")
+    if override:
+        return override
+    return os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents")

@@ -51,6 +51,8 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
+One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
+
 ## The state object
 
 `board.assemble` builds it; `tests/test_board.py` pins its fields.
