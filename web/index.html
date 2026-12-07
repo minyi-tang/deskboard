@@ -42,7 +42,7 @@ h1 { margin: 0; font: 400 36px/44px var(--serif); }
 .warn summary::-webkit-details-marker { display: none; }
 .warn summary:hover, .warn[open] summary { color: var(--text-2); }
 .warn summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.warn .mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.warn .mark, .note .mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .warn .first { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .warn .count { flex: none; }
 .warn .all { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; width: 400px; max-height: 300px; overflow-y: auto;
@@ -132,6 +132,10 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .bar i { display: block; height: 3px; background: var(--text); border-radius: 2px; }
 .next { display: flex; flex-direction: column; gap: 10px; padding: 0 14px; }
 .next > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+/* Why mail could not be read: one quiet note under the day. Two lines of it and two rows are exactly as tall as three rows, so the panel never grows. */
+.note { display: flex; gap: 6px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.note .mark { margin-top: 6px; }
+.note.foot { margin-top: -2px; }
 .list { display: flex; flex-direction: column; gap: 14px; }
 .stats { display: flex; flex-direction: column; gap: 8px; }
 .stats > div { display: flex; justify-content: space-between; gap: 12px; }
@@ -254,16 +258,31 @@ function renderAgents(a, now) {
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
 }
 
-function renderToday(t) {
+// status is state.triage: when the agent last read mail and why its last try failed. Null while the agent is off,
+// and then the panel is drawn as it always was. Both strings are set with textContent, never as HTML.
+function renderToday(t, status, now) {
   const el = document.getElementById('today');
-  let html = '<div class="head"><h2>Today</h2><span class="sub">Now ' + clock(Date.now() / 1000) + '</span></div>';
-  if (!t) { el.innerHTML = html + '<div class="empty">Your calendar is not connected yet. Once the triage agent runs, the current block and the next three things appear here.</div>'; return; }
+  const read = status && typeof status.generatedAt === 'number' ? status.generatedAt : 0;
+  const error = status && typeof status.error === 'string' ? status.error.trim() : '';
+  let html = '<div class="head"><h2>Today</h2><span class="sub one-line"></span></div>';
+  const finish = (body) => {
+    el.innerHTML = html + body;
+    el.querySelector('.sub').textContent = read ? 'Mail read ' + mins(now - read) + ' ago' : 'Now ' + clock(now);
+    if (!error) return;
+    const note = el.appendChild(document.createElement('div'));
+    note.className = t ? 'note foot' : 'note';
+    note.title = error;
+    note.innerHTML = '<span class="mark" aria-hidden="true"></span><span class="two-lines"></span>';
+    note.lastChild.textContent = 'Mail could not be read: ' + error;
+  };
+  if (!t) { finish(error ? '' : '<div class="empty">Your calendar is not connected yet. Once the triage agent runs, the current block and the next three things appear here.</div>'); return; }
   if (t.now) {
     html += '<div class="now"><span class="serif">' + esc(t.now.title) + '</span><span class="small" style="color:var(--text-2)">' + esc(t.now.note || '') + '</span>'
       + (typeof t.now.progress === 'number' ? '<div class="bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, t.now.progress * 100)) + '%"></i></div>' : '') + '</div>';
   }
-  html += '<div class="next">' + (t.next || []).slice(0, 3).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
-  el.innerHTML = html;
+  // The note takes two lines; beside a current block that is the room of the third row.
+  html += '<div class="next">' + (t.next || []).slice(0, error && t.now ? 2 : 3).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
+  finish('');
 }
 
 function renderCanWait(items) {
@@ -337,7 +356,7 @@ function paint() {
   renderWarnings(state.warnings);
   renderNeeds(state.needsYou || []);
   renderAgents(state.agents, now);
-  renderToday(state.today);
+  renderToday(state.today, state.triage, now);
   renderCanWait(state.canWait);
   if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
   report();

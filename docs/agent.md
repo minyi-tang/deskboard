@@ -59,7 +59,7 @@ The agent is off until you turn it on. Steps 2 and 3 involve signing in, which o
    python3 -m deskboard triage
    ```
 
-   If it fails, the reason is printed and saved in `triage-error.txt`, and the board keeps its last good triage.
+   If it fails, the reason is printed and saved in `triage-error.txt`, the board keeps its last good triage, and the Today panel shows "Mail could not be read" with the reason.
 
 ## Which MCP servers
 
@@ -87,7 +87,7 @@ With `mcp__gmail__*`, the agent could call `send_message` if the OAuth grant all
 - Pi is started with `--print --no-session --tools <allowlist>`, from the support folder, so it has no project files, no memory of earlier runs, and only the tools you named. An empty allowlist stops the run.
 - The triage prompt asks for one JSON object. `extract_json` finds it even inside a code fence. `clean` then keeps only the fields the board knows, caps every length and list, and drops links that are not `https`.
 - The file is written to a temporary name and renamed, so the board never reads half a file.
-- On any failure the previous `triage.json` stays, and goes stale on its own after `triage_ttl_hours`.
+- On any failure the previous `triage.json` stays, and goes stale on its own after `triage_ttl_hours`. The Today panel says when mail was last read and shows the reason, cut to one line with anything shaped like a credential masked.
 
 ## Adding a capability
 

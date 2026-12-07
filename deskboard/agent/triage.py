@@ -16,10 +16,9 @@ import tempfile
 
 from deskboard import paths
 from deskboard.agent import pi
-from deskboard.sources.triage import TRIAGE_FILE
+from deskboard.sources.triage import ERROR_FILE, TRIAGE_FILE
 from deskboard.text import clip, https
 
-ERROR_FILE = "triage-error.txt"
 SOURCES = {"gmail", "mail", "slack", "teams", "calendar"}
 MAX_NEEDS, MAX_LATER, MAX_NEXT = 6, 4, 3
 EXIT_WRITTEN, EXIT_FAILED, EXIT_OFF = 0, 1, 3

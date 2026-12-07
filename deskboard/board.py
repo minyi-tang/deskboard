@@ -151,7 +151,7 @@ def visible_panels(config):
     return panels
 
 
-def assemble(agents, gh, triage, now, config, warnings=()):
+def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
         agents, gh, triage, now, config["sources"]["github"]["group_failing_above"]
@@ -172,6 +172,8 @@ def assemble(agents, gh, triage, now, config, warnings=()):
         "today": triage.get("today"),
         "canWait": triage.get("canWait"),
         "leftOut": triage.get("leftOut"),
+        # When mail was last read and why the last try failed; null while the agent is off.
+        "triage": triage_status,
         "sources": {
             "agents": agents_enabled(config),
             "github": not gh.get("disabled") and "error" not in gh,
@@ -208,5 +210,8 @@ def build_state(config, warnings=(), now=None):
         ]
     )
     gh = github.collect(now, sources["github"], support)
-    triage = triage_source.load(now, config["agent"]["triage_ttl_hours"], support)
-    return assemble(agents, gh, triage, now, config, warnings)
+    last = triage_source.read(support)
+    triage = triage_source.fresh(last, now, config["agent"]["triage_ttl_hours"])
+    # With the agent off nothing reads mail, so there is no age or failure to report.
+    status = triage_source.status(last, support) if config["agent"]["enabled"] else None
+    return assemble(agents, gh, triage, now, config, warnings, status)
