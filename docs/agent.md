@@ -14,7 +14,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 | `python3 -m deskboard recall --mail <words>` | On demand | Asks Pi to search your mail and lists the matching threads: subject, sender, date and link |
 | `python3 -m deskboard doctor` | On demand | Checks Python, `gh`, Pi, its provider login and its MCP servers. No model. |
 
-`recall` is the memory the agent draws on. Most of what you have worked on is written down in session logs; `recall` finds the sessions that mention a set of words and returns the title, repository, date and the passage. `brief` runs `recall` first, then gives Pi those excerpts together with your read-only mail and calendar tools, and asks for a short answer with sources.
+`recall` is the memory the agent draws on. Most of what you have worked on is written down in session logs; `recall` finds the sessions that mention a set of words and returns the title, repository, date and the passage. `brief` runs `recall` first, then gives Pi those excerpts together with your read-only mail and calendar tools, and asks for a short answer with sources. During the brief Pi can also run the same search itself, as the `recall_sessions` tool: see [The session recall tool](#the-session-recall-tool).
 
 ```bash
 python3 -m deskboard recall staging certificate
@@ -134,9 +134,36 @@ tools = "mcp__gmail__search_threads,mcp__gmail__get_thread,mcp__gmail__get_messa
 
 With `mcp__gmail__*`, the agent could call `send_message` if the OAuth grant allowed it. Read-only scopes and a named allowlist together mean two things have to go wrong before the agent can change anything.
 
+## The session recall tool
+
+The excerpts `brief` hands over are found from the subject alone. A mail may name something the subject did not: a person, a ticket, a project. So that the agent can follow such a lead, a brief gives Pi one more tool, `recall_sessions`, which takes a few words and returns what `python3 -m deskboard recall --json <words>` prints: for each session its `id`, `title`, `repo`, `lastAt`, `hits`, `speaker` and one short `snippet`, at most `recall.limit` sessions from the last `recall.window_days` days.
+
+There is nothing to install. The tool is a Pi extension that ships inside the package, `deskboard/agent/extensions/recall_sessions.mjs`, and `brief` loads it for that one run:
+
+```
+pi --print --no-session --tools <agent.tools>,recall_sessions --extension <package>/agent/extensions/recall_sessions.mjs ...
+```
+
+Nothing is written to `~/.pi/agent/`, your `agent.tools` stays as you wrote it, and `triage` does not get the tool. The extension needs no npm package; it needs only the Node that Pi already runs on.
+
+What the tool can and cannot do:
+
+- It is read-only. It starts one fixed command, with no shell, and the model's words are a single argument after `--`. The model cannot choose the program, an option, a config file or a path.
+- It is added to the allowlist by its exact name, never by a pattern.
+- It gives the model nothing the command line would not: the same capped fields, checked to be a JSON list before they are handed over. If the search fails, the model is told only that it failed.
+- What it returns is session text, which the prompt tells the model to treat as data, like mail.
+
+To try the tool in a Pi session of your own, load the same file and name the tool:
+
+```bash
+pi --extension /path/to/deskboard/agent/extensions/recall_sessions.mjs --tools recall_sessions
+```
+
+To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensions/`. Deskboard never does that for you. Outside a brief the tool runs `python3` from your `PATH` and reads the default `config.toml`.
+
 ## How a run is kept safe
 
-- Pi is started with `--print --no-session --tools <allowlist>`, from the support folder, so it has no project files, no memory of earlier runs, and only the tools you named. An empty allowlist stops the run.
+- Pi is started with `--print --no-session --tools <allowlist>`, from the support folder, so it has no project files, no memory of earlier runs, and only the tools you named. An empty allowlist stops the run. A brief adds one tool of Deskboard's own, the read-only `recall_sessions`.
 - The triage prompt asks for one JSON object. `extract_json` finds it even inside a code fence. `clean` then keeps only the fields the board knows, caps every length and list, and drops links that are not `https`.
 - The file is written to a temporary name and renamed, so the board never reads half a file.
 - On any failure the previous `triage.json` stays, and goes stale on its own after `triage_ttl_hours`. The Today panel says when mail was last read and shows the reason, cut to one line with anything shaped like a credential masked.
@@ -150,4 +177,4 @@ With `mcp__gmail__*`, the agent could call `send_message` if the OAuth grant all
 
 ## Status
 
-The Pi runner, the output cleaning, the brief and the mail search are covered by unit tests with a stand-in for Pi. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned. That is the first item of milestone 2 in ROADMAP.md.
+The Pi runner, the output cleaning, the brief and the mail search are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.

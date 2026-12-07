@@ -9,10 +9,15 @@ import glob
 import os
 import shutil
 import subprocess
+import sys
 
 from deskboard.text import clip
 
-PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROMPTS = os.path.join(HERE, "prompts")
+# The one tool Deskboard ships: a read-only search of past sessions (see the file).
+RECALL_TOOL = "recall_sessions"
+RECALL_EXTENSION = os.path.join(HERE, "extensions", "recall_sessions.mjs")
 
 
 class PiError(RuntimeError):
@@ -21,6 +26,31 @@ class PiError(RuntimeError):
 
 def prompt_path(name):
     return os.path.join(PROMPTS, name + ".md")
+
+
+def with_recall(settings, config_path=None):
+    """A copy of the agent settings for a run that may search past sessions.
+
+    It adds the ``recall_sessions`` tool by its exact name to the allowlist, the
+    extension that defines it, and what that extension needs to start
+    ``python3 -m deskboard recall``. The tool can only search: see the extension.
+    """
+    out = dict(settings)
+    names = [t.strip() for t in settings["tools"].split(",") if t.strip()]
+    # Pi does not take plain names next to +name and -name entries.
+    relative = bool(names) and all(n[0] in "+-" for n in names)
+    name = "+" + RECALL_TOOL if relative else RECALL_TOOL
+    # An empty allowlist stays empty, so that ``command`` still refuses to run.
+    if names and name not in names:
+        out["tools"] = ",".join(names + [name])
+    out["extensions"] = [RECALL_EXTENSION]
+    out["env"] = {
+        "DESKBOARD_PYTHON": sys.executable or "python3",
+        "DESKBOARD_ROOT": os.path.dirname(os.path.dirname(HERE)),
+        # Empty means the default config.toml, whatever the shell had set.
+        "DESKBOARD_CONFIG": os.path.abspath(config_path) if config_path else "",
+    }
+    return out
 
 
 def find(settings):
@@ -40,6 +70,9 @@ def command(binary, settings, system_prompt, message):
     if not tools:
         raise PiError("agent.tools is empty: name the tools the agent may use")
     args = [binary, "--print", "--no-session", "--tools", tools]
+    # Set by ``with_recall`` only: config.toml cannot name an extension.
+    for path in settings.get("extensions", ()):
+        args += ["--extension", path]
     args += ["--system-prompt", system_prompt]
     if settings.get("model"):
         args += ["--model", settings["model"]]
@@ -53,6 +86,7 @@ def run(settings, system_prompt, message, cwd):
         raise PiError("pi was not found. Install it, or set agent.bin in config.toml")
     args = command(binary, settings, system_prompt, message)
     env = dict(os.environ)
+    env.update(settings.get("env", {}))
     env["PATH"] = os.pathsep.join(
         [
             os.path.dirname(binary),
