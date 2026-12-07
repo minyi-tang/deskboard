@@ -35,6 +35,14 @@ panels = ["needs_you", "agents", "today"]
 accent = "#4C8DFF"
 ```
 
+Put the queue on the right and the small panels above Agents, on a near-black background:
+
+```toml
+[board]
+panels = ["today", "can_wait", "github", "agents", "needs_you"]
+theme = "midnight"
+```
+
 Keep sessions from a private repository off the board, and keep finished work visible for a full day:
 
 ```toml
@@ -153,13 +161,46 @@ Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `panels` | all five | Which of `needs_you`, `agents`, `today`, `can_wait`, `github` to draw |
+| `panels` | all five | Which of `needs_you`, `agents`, `today`, `can_wait`, `github` to draw, and in what order; see [Panel order](#panel-order) |
+| `theme` | `slate` | The background and glass colours: `slate`, `graphite` or `midnight`; see [Themes](#themes) |
 | `accent` | `#D97757` | The colour that means "waiting on you", as `#RRGGBB` |
 | `sans_font` | `""` | Path to a font file for labels, lists and numbers |
 | `serif_font` | `""` | Path to a font file for the headline and item titles |
 | `refresh_seconds` | `20` | Collect and redraw this often, from 5 seconds to 3600 (an hour) |
 
 A value outside the range of `refresh_seconds` or `triage_minutes` is moved to the nearest end of it, with a warning. The app picks up a new interval at its next refresh and restarts that timer from then; no restart is needed.
+
+#### Panel order
+
+The board has three places, and each panel is drawn for one of them: Needs you is a tall column, Agents is a wide panel with three lanes, and Today, Can wait and GitHub share a row of small panels. The order of `panels` moves panels between and within those places without changing their shape, so no order makes a panel too small for what it holds:
+
+- **Needs you** is the left column when it is first in the list, and the right column otherwise.
+- **Agents** is above the row of small panels when it is listed before all of them, and below the row otherwise.
+- **Today, Can wait and GitHub** appear in the row from left to right in the order you list them.
+
+```toml
+[board]
+panels = ["github", "today", "can_wait", "agents", "needs_you"]
+```
+
+draws GitHub, Today and Can wait across the top, Agents under them, and Needs you down the right side. A name that is not a panel is ignored with a warning, a name listed twice counts once, and a panel left out is hidden as before.
+
+#### Themes
+
+`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each.
+
+| Theme | Look |
+|---|---|
+| `slate` | The default: dark grey-blue glass |
+| `graphite` | Neutral dark grey, with no blue in it |
+| `midnight` | Near-black blue, for more contrast in a bright room |
+
+```toml
+[board]
+theme = "graphite"
+```
+
+A name that is not in the table is ignored with a warning, and `slate` is used.
 
 #### Fonts
 
@@ -213,4 +254,4 @@ This is not a `config.toml` setting, because the file above is the whole state.
 
 ## What is not configurable yet
 
-Panel order and size. See ROADMAP.md.
+Panel size, and colours beyond the themes and the accent. See ROADMAP.md.

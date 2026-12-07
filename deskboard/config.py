@@ -16,6 +16,8 @@ import tomllib
 from deskboard import paths
 
 PANELS = ["needs_you", "agents", "today", "can_wait", "github"]
+# Colour presets the page knows how to draw. The first is the default look.
+THEMES = ["slate", "graphite", "midnight"]
 
 DEFAULTS = {
     "sources": {
@@ -60,6 +62,7 @@ DEFAULTS = {
     },
     "board": {
         "panels": list(PANELS),
+        "theme": THEMES[0],
         "accent": "#D97757",
         "sans_font": "",
         "serif_font": "",
@@ -140,6 +143,9 @@ def validate(config, warnings):
     for unknown in [p for p in board["panels"] if p not in PANELS]:
         warnings.append("board.panels: no panel named %s" % unknown)
     board["panels"] = list(dict.fromkeys(panels))
+    if board["theme"] not in THEMES:
+        warnings.append("board.theme: no theme named %s; using %s" % (board["theme"], THEMES[0]))
+        board["theme"] = THEMES[0]
     if not HEX_COLOR.match(board["accent"]):
         warnings.append("board.accent must look like #D97757; using the default")
         board["accent"] = DEFAULTS["board"]["accent"]

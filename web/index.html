@@ -14,9 +14,29 @@
   --text-4: #9FA9B8;
   --accent: #D97757;
   --accent-text: #F0A589;
-  --line: rgba(200,216,240,0.12);
+  /* Theme colours. Panels, lines and shadows are these three at different strengths. */
+  --glass: 214,226,245;
+  --edge: 200,216,240;
+  --shade: 8,12,20;
+  --glow-1: #6F8FB8;
+  --glow-2: #4A6690;
+  --pop: rgba(34,43,58,0.9);
+  --soft: #C9D0DB;
+  --off: #7F8A9A;
+  --line: rgba(var(--edge),0.12);
   --serif: 'Deskboard Serif', 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
   --sans: 'Deskboard Sans', 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+/* board.theme. "slate" is the values above; the others change only the colours they name. */
+:root[data-theme="graphite"] {
+  --bg: #1E1F22; --text-2: #DAD9D5; --text-3: #C2C1BC; --text-4: #A6A5A0;
+  --glass: 232,231,226; --edge: 224,222,214; --shade: 8,8,9;
+  --glow-1: #7F7E7A; --glow-2: #5A5A57; --pop: rgba(42,43,46,0.9); --soft: #CECDC8; --off: #878681;
+}
+:root[data-theme="midnight"] {
+  --bg: #0C111B;
+  --glass: 190,208,240; --edge: 176,200,240; --shade: 0,2,8;
+  --glow-1: #3D5C8E; --glow-2: #263F6B; --pop: rgba(20,27,40,0.92); --off: #6F7A8C;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -27,8 +47,12 @@ body {
 }
 .glow { position: fixed; border-radius: 50%; pointer-events: none; }
 .glow.a { left: -8%; top: 12%; width: 39%; height: 58%; background: var(--accent); opacity: .2; filter: blur(150px); }
-.glow.b { left: 36%; top: -24%; width: 53%; height: 58%; background: #6F8FB8; opacity: .36; filter: blur(150px); }
-.glow.c { left: 62%; top: 58%; width: 43%; height: 51%; background: #4A6690; opacity: .42; filter: blur(140px); }
+.glow.b { left: 36%; top: -24%; width: 53%; height: 58%; background: var(--glow-1); opacity: .36; filter: blur(150px); }
+.glow.c { left: 62%; top: 58%; width: 43%; height: 51%; background: var(--glow-2); opacity: .42; filter: blur(140px); }
+/* Needs you on the right: mirror the glows, so every panel keeps the backdrop its text colours were picked for. */
+.needs-last .glow.a { left: 69%; }
+.needs-last .glow.b { left: 11%; }
+.needs-last .glow.c { left: -5%; }
 
 #board { position: relative; height: 100%; padding: 28px 36px 32px; display: flex; flex-direction: column; gap: 20px; }
 header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 0 8px; min-height: 64px; }
@@ -47,7 +71,7 @@ h1 { margin: 0; font: 400 36px/44px var(--serif); }
 .warn .count { flex: none; }
 .warn .all { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; width: 400px; max-height: 300px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 16px; white-space: normal; cursor: default;
-  background: rgba(34,43,58,0.9); border: 1px solid rgba(200,216,240,0.18); box-shadow: 0 12px 32px rgba(8,12,20,0.36);
+  background: var(--pop); border: 1px solid rgba(var(--edge),0.18); box-shadow: 0 12px 32px rgba(var(--shade),0.36);
   -webkit-backdrop-filter: blur(28px); backdrop-filter: blur(28px); }
 .warn .all b { font-size: 13px; line-height: 18px; font-weight: 600; }
 .warn ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
@@ -57,18 +81,19 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380p
 .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
 .bottom { flex: 0 0 316px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
 section[hidden], .right[hidden], .bottom[hidden] { display: none; }
+.needs-last main { grid-template-columns: minmax(0, 1fr) minmax(380px, 32%); }
 main.no-needs { grid-template-columns: minmax(0, 1fr); }
 main.no-right { grid-template-columns: minmax(0, 1fr); }
 .right.no-agents .bottom { flex: 1 1 auto; }
 
 section { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 24px; padding: 20px 24px;
-  background: rgba(214,226,245,0.07); border: 1px solid rgba(200,216,240,0.14);
+  background: rgba(var(--glass),0.07); border: 1px solid rgba(var(--edge),0.14);
   -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 1px 2px rgba(8,12,20,0.24), 0 12px 32px rgba(8,12,20,0.22); }
-section.primary { border-radius: 28px; padding: 24px; background: rgba(214,226,245,0.12); border-color: rgba(200,216,240,0.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 1px 2px rgba(var(--shade),0.24), 0 12px 32px rgba(var(--shade),0.22); }
+section.primary { border-radius: 28px; padding: 24px; background: rgba(var(--glass),0.12); border-color: rgba(var(--edge),0.22);
   -webkit-backdrop-filter: blur(32px) saturate(160%); backdrop-filter: blur(32px) saturate(160%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 1px 2px rgba(8,12,20,0.30), 0 18px 44px rgba(8,12,20,0.32); }
-section.quiet { border-radius: 22px; padding: 20px; background: rgba(214,226,245,0.04); border-color: rgba(200,216,240,0.10);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 1px 2px rgba(var(--shade),0.30), 0 18px 44px rgba(var(--shade),0.32); }
+section.quiet { border-radius: 22px; padding: 20px; background: rgba(var(--glass),0.04); border-color: rgba(var(--edge),0.10);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.08); }
 section.agents { flex: 1; gap: 16px; }
 .bottom section { border-radius: 22px; padding: 20px; gap: 14px; }
@@ -83,10 +108,10 @@ h2 { margin: 0; display: flex; align-items: center; gap: 8px; font: 600 14.5px/2
 .two-lines { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .empty { font-size: 13px; line-height: 18px; color: var(--text-3); }
 
-button { height: 34px; padding: 0 18px; border: 0; border-radius: 999px; background: rgba(214,226,245,0.16); color: var(--text);
+button { height: 34px; padding: 0 18px; border: 0; border-radius: 999px; background: rgba(var(--glass),0.16); color: var(--text);
   font: 500 13.5px/1 var(--sans); cursor: pointer; white-space: nowrap; }
-button:hover { background: rgba(214,226,245,0.24); }
-button.go { background: var(--accent); color: #1B2330; font-weight: 600; }
+button:hover { background: rgba(var(--glass),0.24); }
+button.go { background: var(--accent); color: var(--bg); font-weight: 600; }
 button.go:hover { background: #E38A6B; }
 button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
@@ -96,9 +121,9 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .featured .label.blocking, .src.blocking { color: var(--accent-text); }
 .featured .title { font: 400 26px/32px var(--serif); margin: 8px 0; }
 .featured .detail { color: var(--text-2); }
-.need { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 16px 0; border-top: 1px solid rgba(200,216,240,0.16); }
+.need { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 16px 0; border-top: 1px solid rgba(var(--edge),0.16); }
 .src { display: flex; align-items: center; gap: 5px; align-self: start; padding-top: 4px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-3); }
-.need .detail { font-size: 13px; line-height: 18px; color: #C9D0DB; margin-top: 3px; }
+.need .detail { font-size: 13px; line-height: 18px; color: var(--soft); margin-top: 3px; }
 .more { margin-top: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 
 /* Agents */
@@ -111,7 +136,7 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .lane-head.muted { color: var(--text-3); }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.wait { background: var(--accent); }
-.dot.wait.off { background: #7F8A9A; }
+.dot.wait.off { background: var(--off); }
 .dot.run { border: 2px solid var(--text); }
 .lane.waiting .lane-head.on { color: var(--accent-text); }
 .card { display: flex; flex-direction: column; gap: 3px; padding: 14px 0; border-top: 1px solid var(--line); }
@@ -127,8 +152,8 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 [data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
 
 /* Today */
-.now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(214,226,245,0.13); border-radius: 14px; }
-.bar { margin-top: 7px; height: 3px; background: rgba(214,226,245,0.18); border-radius: 2px; }
+.now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(var(--glass),0.13); border-radius: 14px; }
+.bar { margin-top: 7px; height: 3px; background: rgba(var(--glass),0.18); border-radius: 2px; }
 .bar i { display: block; height: 3px; background: var(--text); border-radius: 2px; }
 .next { display: flex; flex-direction: column; gap: 10px; padding: 0 14px; }
 .next > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
@@ -185,7 +210,7 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 <script>
 'use strict';
 const BOT = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect x="2.5" y="5" width="11" height="8.5" rx="2.5"></rect><path d="M8 5V2.6"></path><circle cx="8" cy="2" r="0.7" fill="currentColor"></circle><path d="M6 8.6v1.3M10 8.6v1.3"></path><path d="M0.9 8.4v2M15.1 8.4v2"></path></svg>';
-const CHECK = '<svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#C9D0DB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.6 2.6L10 3.5"></path></svg>';
+const CHECK = '<svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--soft)" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.6 2.6L10 3.5"></path></svg>';
 const SOURCE_NAMES = { agent: 'Agent', github: 'GitHub', gmail: 'Gmail', mail: 'Mail', slack: 'Slack', teams: 'Teams', calendar: 'Calendar' };
 let state = null;
 
@@ -349,19 +374,39 @@ function renderGitHub(g) {
   el.innerHTML = html;
 }
 
-// Which panels show, and the accent colour, come from the user's config (state.board).
+// Which panels show and where, the theme and the accent colour come from the user's config (state.board).
 const PANEL_IDS = { needs_you: 'needs', agents: 'agents', today: 'today', can_wait: 'canwait', github: 'github' };
+const SMALL = ['today', 'can_wait', 'github'];
+const THEMES = ['slate', 'graphite', 'midnight'];
+// Move nodes only when the order changed, so an ordinary refresh leaves the page alone.
+function arrange(parent, nodes) { if (nodes.some((n, i) => parent.children[i] !== n)) parent.append(...nodes); }
 function layout(board) {
-  const want = board && Array.isArray(board.panels) ? board.panels : Object.keys(PANEL_IDS);
+  const names = Object.keys(PANEL_IDS);
+  const want = board && Array.isArray(board.panels) ? board.panels.filter((p) => names.includes(p)) : names;
   const shown = (name) => want.includes(name);
+  const el = (name) => document.getElementById(PANEL_IDS[name]);
+  // The board has three places: a tall column (Needs you), a wide panel (Agents) and a row of small panels.
+  // The order of board.panels decides which side the column is on, whether Agents is above or below the row,
+  // and the order within the row. Each panel keeps the shape it is drawn for, so a new order fits what the default fits.
+  const at = (name) => (shown(name) ? want.indexOf(name) : want.length + names.indexOf(name));
+  const row = SMALL.slice().sort((a, b) => at(a) - at(b));
+  const needsLast = shown('needs_you') && want[0] !== 'needs_you';
+  const agentsLast = shown('agents') && SMALL.some((p) => shown(p) && at(p) < at('agents'));
+  const main = document.querySelector('main'), side = document.querySelector('.right'), smalls = document.querySelector('.bottom');
+  arrange(main, needsLast ? [side, el('needs_you')] : [el('needs_you'), side]);
+  arrange(side, agentsLast ? [smalls, el('agents')] : [el('agents'), smalls]);
+  arrange(smalls, row.map(el));
+  document.body.classList.toggle('needs-last', needsLast);
+  const theme = board && THEMES.includes(board.theme) ? board.theme : THEMES[0];
+  if (theme === THEMES[0]) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme);
   for (const name in PANEL_IDS) document.getElementById(PANEL_IDS[name]).hidden = !shown(name);
   const bottom = shown('today') || shown('can_wait') || shown('github');
   const right = shown('agents') || bottom;
-  document.querySelector('.bottom').hidden = !bottom;
-  document.querySelector('.right').hidden = !right;
-  document.querySelector('.right').classList.toggle('no-agents', !shown('agents'));
-  document.querySelector('main').classList.toggle('no-needs', !shown('needs_you'));
-  document.querySelector('main').classList.toggle('no-right', !right);
+  smalls.hidden = !bottom;
+  side.hidden = !right;
+  side.classList.toggle('no-agents', !shown('agents'));
+  main.classList.toggle('no-needs', !shown('needs_you'));
+  main.classList.toggle('no-right', !right);
   const root = document.documentElement.style;
   if (board && /^#[0-9A-Fa-f]{6}$/.test(board.accent || '') && board.accent.toUpperCase() !== '#D97757') {
     root.setProperty('--accent', board.accent);
