@@ -167,8 +167,10 @@ Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise 
 | `sans_font` | `""` | Path to a font file for labels, lists and numbers |
 | `serif_font` | `""` | Path to a font file for the headline and item titles |
 | `refresh_seconds` | `20` | Collect and redraw this often, from 5 seconds to 3600 (an hour) |
+| `notify` | `false` | Post one macOS notification for each session that has waited on you too long; see [Notifications](#notifications) |
+| `notify_after_minutes` | `30` | How long a session waits on you before that, from 1 minute to 1440 (a day) |
 
-A value outside the range of `refresh_seconds` or `triage_minutes` is moved to the nearest end of it, with a warning. The app picks up a new interval at its next refresh and restarts that timer from then; no restart is needed.
+A value outside the range of `refresh_seconds`, `triage_minutes` or `notify_after_minutes` is moved to the nearest end of it, with a warning. The app picks up a new interval at its next refresh and restarts that timer from then; no restart is needed.
 
 #### Panel order
 
@@ -215,6 +217,29 @@ serif_font = "~/Fonts/MySerif-Variable.ttf"
 The Mac app reads the files where they are and hands them to the page; nothing is copied or uploaded. A path that does not work is ignored with a warning, and the built-in fonts are used.
 
 Only point these at fonts you have the right to use, and do not add font files to this repository unless their license allows redistribution. A font that ships inside another application is normally licensed for that application.
+
+#### Notifications
+
+The board sits under your windows, so an agent can wait a long time before you see it. To be told once, turn notifications on:
+
+```toml
+[board]
+notify = true
+notify_after_minutes = 30
+```
+
+macOS asks once whether Deskboard may send notifications, at the first refresh after you turn this on. From then on, a session that has been in Waiting on you for `notify_after_minutes` gets one notification. Clicking it opens the session in the Claude app, or its pull request when the session cannot be opened; a Copilot session with no pull request opens nothing.
+
+It is built to stay quiet:
+
+- **Off by default,** and only sessions waiting on you count. Mail, GitHub and finished work never notify.
+- **Once per wait.** A session is announced one time however long it then waits, also across restarts of the app. If you answer and it later asks something else, that is a new wait.
+- **No sound,** and nothing private: the notification says which tool, how long, and the session's title, for example "Claude has waited 30 min for you". The question the agent asked and the repository stay on the board.
+- **Not at once.** The shortest wait is one minute; a session you answer before the time is up is never announced.
+
+When you first turn it on, each session already past the time gets its notification, one each. How the banner looks and whether it stays on screen are macOS settings: System Settings, Notifications, Deskboard.
+
+If nothing arrives, look at `"notifications"` in `~/Library/Application Support/Deskboard/last-render.json`: `allowed`, `not allowed` (allow Deskboard in System Settings), `off`, or the error macOS gave. Deskboard is built on your Mac and signed ad hoc, and macOS grants notifications to a signed app bundle, so build with `./build.sh` and run the app from `build/`; a build made before this setting existed must be rebuilt. Rebuilding can make macOS ask for permission again.
 
 ### `[recall]`
 

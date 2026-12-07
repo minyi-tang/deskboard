@@ -172,6 +172,23 @@ def test_intervals_are_clamped_so_a_typo_cannot_spin_or_freeze_the_app():
     assert len(warnings) == 2
 
 
+def test_notifications_are_off_until_asked_for_and_the_wait_is_kept_in_range():
+    cfg, warnings = config.from_dict({})
+    assert cfg["board"]["notify"] is False and cfg["board"]["notify_after_minutes"] == 30.0
+    cfg, warnings = config.from_dict({"board": {"notify": True, "notify_after_minutes": 45}})
+    assert cfg["board"]["notify"] is True and cfg["board"]["notify_after_minutes"] == 45.0
+    assert warnings == []
+    # A typo must not turn them on, or make one fire the moment an agent asks.
+    cfg, warnings = config.from_dict({"board": {"notify": "yes", "notify_after_minutes": 0}})
+    assert cfg["board"]["notify"] is False and cfg["board"]["notify_after_minutes"] == 1.0
+    assert warnings == [
+        "board.notify has the wrong type; using the default",
+        "board.notify_after_minutes must be between 1 and 1440; using 1",
+    ]
+    cfg, warnings = config.from_dict({"board": {"notify_after_minutes": "soon"}})
+    assert cfg["board"]["notify_after_minutes"] == 30.0 and len(warnings) == 1
+
+
 def test_an_interval_of_the_wrong_type_falls_back_to_the_default():
     cfg, warnings = config.from_dict(
         {"board": {"refresh_seconds": "fast"}, "agent": {"triage_minutes": True}}

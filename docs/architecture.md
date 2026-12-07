@@ -77,6 +77,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `sources` | object | Which sources are connected: `agents` (any session source is on), `github`, `triage` |
 | `board` | object | `panels` to draw, in the order to place them, the `theme` name, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
+| `notify` | list or null | Waits the shell should announce with a macOS notification: `{key, title, body, session, url}` for each session that has waited `board.notify_after_minutes` or longer. Null while `board.notify` is off. The page does not read it; see "Notifications" |
 | `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
 A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
@@ -86,6 +87,16 @@ A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on
 `triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
 
 `todos` comes from `sources/todo.py`, which reads the file on every collect, so checking a line off (`- [x]`) or deleting it removes it at the next refresh. Only lines of the form `- [ ] thing` count (`*` and `+` bullets and indented lines too); everything else in the file is ignored. The list is capped at 50 items of 120 characters, and the page shows as many as the Today panel has room for, with a count of the rest. To-dos are the user's own notes: they are not ranked into `needsYou` and do not change the headline.
+
+### Notifications
+
+A notification is the one thing Deskboard does that interrupts, so the rule for it is narrow: one per wait, for a session waiting on the user, and only when `board.notify` is on (it is off by default).
+
+`board.notifications` decides, from `now` and each waiting session's `since`, which waits are due, and writes the words. An entry stays in `notify` for as long as the session keeps waiting; it is the `key`, a hash of the session id and `since`, that makes it one notification. The shell posts a key it has not posted before and remembers it in its preferences (`notifiedWaits`, the last 500), so neither the next collect nor a restart announces the wait again. A session that is answered and asks again has a new `since`, so a new key. Python cannot keep that memory itself: `collect` is also run by hand and by tests, and a collect must not use up a notification nobody saw.
+
+`title` and `body` hold the tool, the length of the wait and the session's title, and nothing else: not `ask`, not the repository. A notification is shown on the lock screen and during screen sharing, where the board is not. A click goes through the same two doors as a click on the page: `session` to `openSession`, else an `https` `url`.
+
+The shell posts through `UNUserNotificationCenter`, without sound. The alternatives were worse: `NSUserNotification` is deprecated, and `osascript -e 'display notification'` needs no permission but posts as Script Editor, so a click opens Script Editor and can never open the session. The cost of `UNUserNotificationCenter` is that macOS grants it to a signed app bundle by its bundle identifier. An ad-hoc signature is enough for that, but it must be the bundle's: `build.sh` therefore signs the bundle in a temporary folder before moving it to `build/`, because in a folder iCloud Drive syncs `codesign` refuses the bundle and the app is left with only the linker's signature. Run outside a bundle, the shell posts nothing. What macOS answered is written to `last-render.json` as `notifications`, since the shell has no other place to say that permission was refused.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
 
