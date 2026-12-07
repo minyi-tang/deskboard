@@ -2,6 +2,7 @@ from deskboard import board, config
 from tests.conftest import NOW, assistant, user, write_log
 
 EMPTY = {"waiting": [], "running": [], "done": []}
+SESSION = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 
 def waiting(ask="Which database?", repo="app", url=None, since=NOW - 240):
@@ -42,7 +43,38 @@ def test_blocked_agents_come_first_then_triage_then_github():
     assert needs[0]["title"] == "Which database?"
     assert needs[0]["detail"] == "Claude in app (Set up storage) has been paused for 4 min."
     assert needs[0]["action"] is None
+    assert [n["session"] for n in needs] == [None, None, None]
     assert needs[2]["title"] == "Review: Add cache"
+
+
+def test_a_waiting_session_opens_the_session_before_its_pull_request():
+    pr = "https://github.com/me/app/pull/1"
+    both = dict(waiting(url=pr), session=SESSION)
+    link_only = waiting(url=pr)
+    neither = waiting()
+    needs = board.build_needs_you(dict(EMPTY, waiting=[both, link_only, neither]), {}, None, NOW)
+    assert [(n["action"], n["url"], n["session"]) for n in needs] == [
+        ("Open", pr, SESSION),
+        ("Open", pr, None),
+        (None, None, None),
+    ]
+
+
+def test_a_session_id_of_the_wrong_shape_is_never_passed_on():
+    for bad in ["../../etc", "x" * 36, SESSION + "&x=1", 'a"b', 7, ["x"]]:
+        blocked = dict(EMPTY, waiting=[dict(waiting(), session=bad)])
+        needs = board.build_needs_you(blocked, {}, None, NOW)
+        assert needs[0]["session"] is None and needs[0]["action"] is None
+
+
+def test_every_needs_you_item_has_the_same_fields():
+    agents = dict(EMPTY, waiting=[dict(waiting(), session=SESSION)])
+    triage = {"needsYou": [{"title": "Reply to Dana"}]}
+    gh = {"fetchedAt": NOW, "reviewRequested": [gh_pr("Add cache")]}
+    needs = board.build_needs_you(agents, gh, triage, NOW)
+    assert len(needs) == 3
+    for n in needs:
+        assert set(n) == {"source", "blocking", "title", "detail", "action", "url", "session"}
 
 
 def test_triage_items_without_a_title_or_with_a_bad_link_are_made_safe():
@@ -156,7 +188,7 @@ def test_a_disabled_source_hides_its_panel():
 def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
     write_log(
         projects,
-        "ask",
+        SESSION,
         [
             user(NOW - 900, "set up storage", cwd="/Users/me/code/app"),
             assistant(
@@ -173,6 +205,9 @@ def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
     state = board.build_state(settings, now=NOW)
     assert state["headline"] == "One thing needs you. One is holding up an agent."
     assert state["needsYou"][0]["title"] == "Postgres or SQLite?"
+    assert state["needsYou"][0]["action"] == "Open"
+    assert state["needsYou"][0]["session"] == SESSION
+    assert state["agents"]["waiting"][0]["session"] == SESSION
     assert state["agents"]["total"] == 1
     assert "github" not in state["board"]["panels"]
 

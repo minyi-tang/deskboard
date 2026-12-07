@@ -21,14 +21,18 @@ def agent_items(agents, now):
     for s in agents["waiting"]:
         where = "Claude in %s" % s["repo"] if s.get("repo") else "A Claude session"
         paused = minutes(now - s.get("since", now))
+        # Answering happens in the session, so that is where Open goes; the pull
+        # request link is only the fallback for a session the shell cannot open.
+        session = claude_sessions.openable(s.get("session"))
         items.append(
             {
                 "source": "agent",
                 "blocking": True,
                 "title": s["ask"],
                 "detail": "%s (%s) has been paused for %s." % (where, s["title"], paused),
-                "action": "Open" if s.get("url") else None,
+                "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
+                "session": session,
             }
         )
     return items
@@ -47,6 +51,7 @@ def triage_items(triage):
                     "detail": clip(entry.get("detail"), 160),
                     "action": entry.get("action") if url else None,
                     "url": url,
+                    "session": None,
                 }
             )
     return items
@@ -60,6 +65,7 @@ def github_item(title, detail, action, url):
         "detail": detail,
         "action": action,
         "url": url,
+        "session": None,
     }
 
 
