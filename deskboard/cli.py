@@ -143,7 +143,7 @@ def main(argv=None):
         return 0
     elif args.command == "brief":
         try:
-            print(brief.run(" ".join(args.subject), settings))
+            print(brief.run(" ".join(args.subject), settings, config_path=args.config))
         except pi.PiError as exc:
             print(str(exc), file=sys.stderr)
             return 1
