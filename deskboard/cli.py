@@ -5,6 +5,7 @@
     recall <words>     search past Claude sessions (no model)
     brief <subject>    ask the agent for the background on one thing
     config             print the settings in effect, and any warnings
+    login-item <on|off|status>   open the app when you log in (off by default)
 
 The Mac shell runs ``collect`` every few seconds and ``triage`` on a timer.
 """
@@ -15,7 +16,7 @@ import json
 import sys
 import time
 
-from deskboard import __version__, board, config, recall
+from deskboard import __version__, board, config, login_item, paths, recall
 from deskboard.agent import brief, pi, triage
 
 
@@ -38,6 +39,14 @@ def parser():
     b = sub.add_parser("brief", help="ask the agent for the background on one thing")
     b.add_argument("subject", nargs="+")
     sub.add_parser("config", help="print the settings in effect")
+    li = sub.add_parser("login-item", help="open the app when you log in (off by default)")
+    li.add_argument("action", choices=["on", "off", "status"])
+    li.add_argument(
+        "--app",
+        metavar="PATH",
+        default="",
+        help="the Deskboard.app to open; default: the app this command runs from",
+    )
     return p
 
 
@@ -52,8 +61,32 @@ def print_recall(results):
         print("    %s: %s" % (r["speaker"], r["snippet"]))
 
 
+def run_login_item(action, app):
+    agents_dir = paths.launch_agents_dir()
+    try:
+        if action == "on":
+            path = login_item.enable(agents_dir, app)
+            target = login_item.installed_app(agents_dir)
+            print("Launch at login is on: %s opens %s" % (path, target))
+        elif action == "off":
+            removed = login_item.disable(agents_dir)
+            print("Launch at login is off." if removed else "Launch at login was already off.")
+        else:
+            # One word first, so the Mac shell can read the state without parsing a sentence.
+            state = login_item.status(agents_dir, app or login_item.bundled_app())
+            target = login_item.installed_app(agents_dir)
+            print(state + (" " + target if target else ""))
+    except login_item.LoginItemError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.command == "login-item":
+        # Before the config is read: the login item does not depend on any setting.
+        return run_login_item(args.action, args.app)
     settings, warnings = config.load(args.config)
     if args.command == "collect":
         json.dump(board.build_state(settings, warnings), sys.stdout)

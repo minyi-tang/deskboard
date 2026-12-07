@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var web: WKWebView!
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
+    private var loginItem: NSMenuItem!
     private var timer: Timer?
     private var triageTimer: Timer?
     private var pageLoaded = false
@@ -57,9 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Run Triage Now", action: #selector(triage), keyEquivalent: "t").target = self
         toggleItem = menu.addItem(withTitle: "Hide Board", action: #selector(toggle), keyEquivalent: "h")
         toggleItem.target = self
+        loginItem = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        loginItem.target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Deskboard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
+        loginItemCommand("status")
 
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
         triageTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.triage() }
@@ -178,6 +182,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             DispatchQueue.main.async {
                 self?.triaging = false
                 self?.refresh()
+            }
+        }
+    }
+
+    @objc private func toggleLogin() {
+        loginItemCommand(loginItem.state == .on ? "off" : "on")
+    }
+
+    // Launch at login is a LaunchAgent file that `python3 -m deskboard login-item` writes and
+    // removes (see deskboard/login_item.py). The shell only passes on where this copy of the app
+    // lives and shows the answer: the tick is on when the file opens this copy.
+    private func loginItemCommand(_ action: String) {
+        let workDir = resources
+        let app = Bundle.main.bundlePath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var answer = ""
+            for step in action == "status" ? ["status"] : [action, "status"] {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                process.arguments = ["python3", "-m", "deskboard", "login-item", step, "--app", app]
+                process.currentDirectoryURL = workDir
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+                env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+                process.environment = env
+                let out = Pipe()
+                process.standardOutput = out
+                process.standardError = FileHandle.nullDevice
+                answer = ""
+                guard (try? process.run()) != nil else { continue }
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                answer = String(data: data, encoding: .utf8) ?? ""
+            }
+            DispatchQueue.main.async {
+                // `status` prints "on", "off" or "elsewhere" (another copy of the app) first.
+                self?.loginItem.state = answer.hasPrefix("on") ? .on : .off
             }
         }
     }

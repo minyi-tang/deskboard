@@ -20,7 +20,7 @@ The board's most reliable signal today is a session that asked a question. This 
 - **Detect sessions waiting on a permission prompt.** They look like long-running commands in the log. A Claude Code hook can record the prompt as it happens.
 - **Open a session from the board.** A waiting item should take you to the session, not just tell you about it.
 - **Collect Copilot sessions.** A second source beside Claude sessions, in the same three lanes.
-- **Launch at login**, with a menu item to turn it off.
+- ~~**Launch at login**, with a menu item to turn it off.~~ Done.
 - **Show config warnings on the board.** `warnings` is in the state object but the page does not draw it.
 - **Make the refresh and triage intervals configurable.** They are fixed in the shell.
 

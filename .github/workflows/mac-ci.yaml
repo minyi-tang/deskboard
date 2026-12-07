@@ -54,3 +54,17 @@ jobs:
           printf '[sources.github]\nenabled = false\n' > "$DESKBOARD_HOME/config.toml"
           cd build/Deskboard.app/Contents/Resources
           python3 -m deskboard collect | python3 -c "import json, sys; s = json.load(sys.stdin); assert s['headline'], s"
+
+      # The command behind the "Launch at Login" menu item, writing to a temporary
+      # folder: the bundle finds itself, and what it writes is a valid plist.
+      - name: Write and remove the login item
+        run: |
+          export DESKBOARD_LAUNCH_AGENTS="$RUNNER_TEMP/LaunchAgents"
+          APP="$(pwd -P)/build/Deskboard.app"
+          cd build/Deskboard.app/Contents/Resources
+          test "$(python3 -m deskboard login-item status)" = "off"
+          python3 -m deskboard login-item on
+          plutil -lint "$DESKBOARD_LAUNCH_AGENTS/local.deskboard.login.plist"
+          test "$(python3 -m deskboard login-item status)" = "on $APP"
+          python3 -m deskboard login-item off
+          test ! -e "$DESKBOARD_LAUNCH_AGENTS/local.deskboard.login.plist"

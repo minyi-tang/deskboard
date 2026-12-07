@@ -45,6 +45,8 @@ open build/Deskboard.app
 
 The board sits just above the desktop icons, on every Space. Its menu bar item refreshes, runs the triage, hides the board or quits.
 
+To have the board open when you log in, tick **Launch at Login** in that menu. It is off until you do, and unticking it turns it off again; [docs/customization.md](docs/customization.md#launch-at-login) has the details.
+
 Without the app, the same data is one command away:
 
 ```bash
@@ -82,11 +84,11 @@ It runs on Pi with a tool allowlist, read-only, and nothing it returns reaches t
 
 ## Status
 
-Working today: Claude sessions, GitHub, the board, customization, session recall.
+Working today: Claude sessions, GitHub, the board, customization, session recall, launch at login.
 
 Built and unit-tested, but not yet run against real mail: the Pi triage and briefs.
 
-Not built yet: Copilot sessions, Slack and Teams, opening a session from the board, launch at login. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
+Not built yet: Copilot sessions, Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 
 ## Contributing
 
