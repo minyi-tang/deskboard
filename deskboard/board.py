@@ -158,6 +158,11 @@ def assemble(agents, gh, triage, now, config, warnings=()):
                 "serif": config["board"]["serif_font"] or None,
             },
         },
+        # How often the shell runs collect and triage; it reschedules when these change.
+        "timers": {
+            "refreshSeconds": config["board"]["refresh_seconds"],
+            "triageMinutes": config["agent"]["triage_minutes"],
+        },
         "warnings": list(warnings),
     }
 

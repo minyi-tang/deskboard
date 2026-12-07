@@ -6,7 +6,7 @@ Deskboard runs with no configuration. To change something, create
 ~/Library/Application Support/Deskboard/config.toml
 ```
 
-and put in it only the settings you want to change. [`config.example.toml`](../config.example.toml) lists every setting with its default. The board reads the file on every refresh, so a change shows within 20 seconds, with no restart.
+and put in it only the settings you want to change. [`config.example.toml`](../config.example.toml) lists every setting with its default. The board reads the file on every refresh, so a change shows at the next refresh (20 seconds unless you changed `board.refresh_seconds`), with no restart.
 
 Check what is in effect, and whether the file has mistakes:
 
@@ -76,6 +76,9 @@ See [agent.md](agent.md) for setup.
 | `bin` | `""` | Path to `pi`; empty searches PATH, Homebrew and nvm |
 | `timeout_seconds` | `300` | Give up on a run after this long |
 | `triage_ttl_hours` | `2` | Ignore a triage older than this |
+| `triage_minutes` | `30` | Run triage this often, from 5 minutes to 1440 (a day) |
+
+Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise it past `triage_ttl_hours`, raise that too, or the Today and Can wait panels empty out between runs.
 
 ### `[board]`
 
@@ -85,6 +88,9 @@ See [agent.md](agent.md) for setup.
 | `accent` | `#D97757` | The colour that means "waiting on you", as `#RRGGBB` |
 | `sans_font` | `""` | Path to a font file for labels, lists and numbers |
 | `serif_font` | `""` | Path to a font file for the headline and item titles |
+| `refresh_seconds` | `20` | Collect and redraw this often, from 5 seconds to 3600 (an hour) |
+
+A value outside the range of `refresh_seconds` or `triage_minutes` is moved to the nearest end of it, with a warning. The app picks up a new interval at its next refresh and restarts that timer from then; no restart is needed.
 
 #### Fonts
 
@@ -109,4 +115,4 @@ Only point these at fonts you have the right to use, and do not add font files t
 
 ## What is not configurable yet
 
-Refresh and triage intervals (20 seconds and 30 minutes, set in `app/main.swift`), and panel order and size. See ROADMAP.md.
+Panel order and size. See ROADMAP.md.
