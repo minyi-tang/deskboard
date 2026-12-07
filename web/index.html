@@ -76,6 +76,27 @@ h1 { margin: 0; font: 400 36px/44px var(--serif); }
 .warn .all b { font-size: 13px; line-height: 18px; font-weight: 600; }
 .warn ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
 .warn li { overflow-wrap: anywhere; }
+/* The end-of-day note: one line between the headline and the panels. The whole note opens over the board. */
+.eod { display: flex; align-items: center; gap: 12px; margin: -8px 0; padding: 0 8px; color: var(--text-2); }
+.eod[hidden] { display: none; }
+.eod details { position: relative; flex: 1; min-width: 0; }
+.eod summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; border-radius: 6px; }
+.eod summary::-webkit-details-marker { display: none; }
+.eod summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.eod .mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.eod .when { flex: none; font-weight: 600; color: var(--text); }
+.eod .first { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eod .count { flex: none; color: var(--text-3); }
+.eod button { flex: none; height: 28px; padding: 0 14px; font-size: 13px; }
+.eod .all { position: absolute; z-index: 10; top: calc(100% + 8px); left: 0; width: 520px; max-height: 460px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 16px; cursor: default;
+  background: color-mix(in srgb, var(--bg) 94%, white); border: 1px solid rgba(var(--edge),0.18); box-shadow: 0 12px 32px rgba(var(--shade),0.36); }
+.eod .all b { margin-top: 8px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
+.eod .all b:first-child { margin-top: 0; }
+.eod ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.eod li { overflow-wrap: anywhere; }
+.eod li[data-url] { cursor: pointer; }
+.eod li[data-url]:hover { color: var(--text); }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380px, 32%) minmax(0, 1fr); gap: 16px; }
 .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -199,6 +220,13 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
       </details>
     </div>
   </header>
+  <div class="eod" id="note" hidden>
+    <details>
+      <summary><span class="mark" aria-hidden="true"></span><span class="when"></span><span class="first"></span><span class="count"></span></summary>
+      <div class="all"></div>
+    </details>
+    <button type="button" id="note-dismiss">Dismiss</button>
+  </div>
   <main>
     <section class="primary" id="needs"></section>
     <div class="right">
@@ -469,6 +497,40 @@ function renderWarnings(list) {
   el.querySelector('ul').replaceChildren(...items.map((w) => { const li = document.createElement('li'); li.textContent = w; return li; }));
 }
 
+// The end-of-day note (state.note), shown the morning after until Dismiss. Everything is set with
+// textContent. Dismiss hides it here at once and asks the shell to remember; the page keeps the day
+// so a refresh that was already on its way does not bring the note back.
+let dismissedNote = '';
+const noteItems = (list) => (Array.isArray(list) ? list : []).map((i) => (typeof i === 'string' ? { text: i } : i)).filter((i) => i && typeof i.text === 'string' && i.text.trim());
+function renderNote(note) {
+  const el = document.getElementById('note');
+  const day = note && typeof note.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.day) ? note.day : '';
+  el.hidden = !day || day === dismissedNote;
+  // A hidden note keeps no links: nothing that is not on the screen can be clicked.
+  if (el.hidden) { el.querySelector('details').open = false; el.querySelector('.all').replaceChildren(); return; }
+  el.dataset.day = day;
+  const done = noteItems(note.done), open = noteItems(note.open), tomorrow = noteItems(note.tomorrow);
+  const weekday = new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' });
+  el.querySelector('.when').textContent = weekday + "'s note";
+  const summary = typeof note.summary === 'string' ? note.summary.trim() : '';
+  el.querySelector('.first').textContent = tomorrow.length ? 'Start with: ' + tomorrow[0].text : summary || 'Nothing was left open.';
+  el.querySelector('.count').textContent = done.length + ' done, ' + open.length + ' open';
+  const nodes = [];
+  if (summary) { const p = document.createElement('span'); p.textContent = summary; nodes.push(p); }
+  for (const [title, items, none] of [['Start with', tomorrow, 'Nothing was left open.'], ['Done', done, 'Nothing finished.'], ['Still open', open, 'Nothing.']]) {
+    const head = document.createElement('b'); head.textContent = title;
+    const ul = document.createElement('ul');
+    for (const item of items.length ? items : [{ text: none }]) {
+      const li = document.createElement('li');
+      li.textContent = item.text;
+      if (safeUrl(item.url)) { li.dataset.url = safeUrl(item.url); li.tabIndex = 0; li.setAttribute('role', 'link'); }
+      ul.append(li);
+    }
+    nodes.push(head, ul);
+  }
+  el.querySelector('.all').replaceChildren(...nodes);
+}
+
 function paint() {
   if (!state) return;
   layout(state.board);
@@ -479,6 +541,7 @@ function paint() {
   const left = state.leftOut ? ' ' + state.leftOut : '';
   document.getElementById('synced').textContent = (stale ? 'Last synced at ' : 'Synced at ') + clock(state.generatedAt) + '.' + left;
   renderWarnings(state.warnings);
+  renderNote(state.note);
   renderNeeds(state.needsYou || [], now);
   renderAgents(state.agents, now);
   renderToday(state.today, state.triage, state.todos, now);
@@ -521,6 +584,15 @@ function openSession(id) {
 const follow = (t) => (t.dataset.session ? openSession(t.dataset.session) : open(t.dataset.url));
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-url], [data-session]'); if (t) follow(t); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url], [data-session]')) follow(e.target); });
+document.getElementById('note-dismiss').addEventListener('click', () => {
+  const el = document.getElementById('note');
+  dismissedNote = el.dataset.day || '';
+  renderNote(null);
+  const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+  if (bridge) bridge.postMessage({ dismissNote: true });
+});
+document.addEventListener('click', (e) => { const n = document.querySelector('#note details'); if (!n.contains(e.target)) n.open = false; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('#note details').open = false; });
 // The warnings list closes on a click anywhere else, or on Escape.
 document.addEventListener('click', (e) => { const w = document.getElementById('warnings'); if (!w.contains(e.target)) w.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('warnings').open = false; });

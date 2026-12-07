@@ -29,6 +29,17 @@ def data(mine=(), review=(), assigned=()):
     }
 
 
+def test_merged_pull_requests_are_kept_for_the_end_of_day_note():
+    merged = dict(pr("shipped"), mergedAt="2026-01-02T00:00:00Z")
+    answer = dict(data(), merged={"nodes": [merged, None]})
+    out = github.summarize(answer, NOW)
+    assert [(p["title"], p["mergedAt"]) for p in out["merged"]] == [("shipped", 1767312000.0)]
+    # An answer without the field, such as an older cache, is no merged pull requests.
+    assert github.summarize(data(), NOW)["merged"] == []
+    # NOW is 2027-01-15 UTC; the query asks two days back so any local "today" is covered.
+    assert "merged:>=2027-01-13" in github.query(NOW) and "SINCE" not in github.query(NOW)
+
+
 def test_summarize_sorts_pull_requests_into_buckets():
     out = github.summarize(
         data(

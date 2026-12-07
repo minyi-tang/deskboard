@@ -10,7 +10,9 @@ import hashlib
 import time
 
 from deskboard import last_touched, paths
-from deskboard.sources import claude_sessions, copilot_sessions, github, todo
+from deskboard.sources import claude_sessions, copilot_sessions, github
+from deskboard.sources import note as note_source
+from deskboard.sources import todo
 from deskboard.sources import triage as triage_source
 from deskboard.text import clip, count_word, https, minutes
 
@@ -204,7 +206,17 @@ def visible_panels(config):
 
 
 def assemble(
-    agents, gh, triage, now, config, warnings=(), triage_status=None, todos=None, touched=None
+    agents,
+    gh,
+    triage,
+    now,
+    config,
+    warnings=(),
+    triage_status=None,
+    todos=None,
+    touched=None,
+    note=None,
+    note_due=False,
 ):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
@@ -230,6 +242,8 @@ def assemble(
         "leftOut": triage.get("leftOut"),
         # When mail was last read and why the last try failed; null while the agent is off.
         "triage": triage_status,
+        # Yesterday's end-of-day note, until the user dismisses it; null otherwise.
+        "note": note,
         "sources": {
             "agents": agents_enabled(config),
             "github": not gh.get("disabled") and "error" not in gh,
@@ -246,9 +260,11 @@ def assemble(
             },
         },
         # How often the shell runs collect and triage; it reschedules when these change.
+        # noteDue asks it to run `deskboard note` once: the time has come and none is written.
         "timers": {
             "refreshSeconds": config["board"]["refresh_seconds"],
             "triageMinutes": config["agent"]["triage_minutes"],
+            "noteDue": bool(note_due),
         },
         # Waits the shell should announce, each once; null while board.notify is off.
         "notify": (
@@ -281,4 +297,8 @@ def build_state(config, warnings=(), now=None):
     # Where each item last came up in a past session: a cached search, no model.
     about = subjects(agents, gh, triage, now, sources["github"]["group_failing_above"])
     touched = last_touched.lookup(about, now, config, support)
-    return assemble(agents, gh, triage, now, config, warnings, status, todos, touched)
+    note = note_source.latest(now, support)
+    note_due = note_source.due(now, config["agent"]["note_time"], support)
+    return assemble(
+        agents, gh, triage, now, config, warnings, status, todos, touched, note, note_due
+    )

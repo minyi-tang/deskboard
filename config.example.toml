@@ -40,6 +40,7 @@ bin = ""                     # empty: find pi on PATH, Homebrew or nvm
 timeout_seconds = 300
 triage_ttl_hours = 2         # ignore a triage older than this
 triage_minutes = 30          # run triage this often (5 to 1440)
+note_time = "18:00"          # write the end-of-day note at this local time; "" for no note
 
 [board]
 # Panels to show, in the order to place them. Remove a name to hide that panel.

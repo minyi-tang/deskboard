@@ -100,6 +100,12 @@ def assert_content_is_shown(seen, state):
     if "github" in wanted and gh.get("fetchedAt"):
         titles = [flat(pr["title"]) for key in gh if isinstance(gh[key], list) for pr in gh[key]]
         assert not titles or any(title in panels["github"]["text"] for title in titles)
+    note = state["note"]
+    assert seen["note"]["shown"] == bool(note)
+    if note:
+        for line in [note["summary"]] + note["tomorrow"] + [i["text"] for i in note["done"]]:
+            assert flat(line) in seen["note"]["text"]
+        assert seen["note"]["links"] == named(note, "url")
     assert seen["warnings"]["shown"] == bool(state["warnings"])
     if state["warnings"]:
         assert seen["warnings"]["lines"] == [flat(line) for line in state["warnings"]]
@@ -143,6 +149,7 @@ def test_markup_in_a_title_is_shown_as_text(name, built, page_board):
         assert states.HOSTILE in drawn["text"], panel
     assert states.HOSTILE in seen["synced"]
     assert states.HOSTILE in seen["warnings"]["text"]
+    assert states.HOSTILE in seen["note"]["text"]
     # The hostile https link is still a link, kept whole inside its attribute.
     assert states.HOSTILE_LINK in seen["urls"]
 
@@ -192,6 +199,48 @@ def test_a_waiting_session_opens_the_session_and_the_keyboard_works_too(built, p
     page_board.page.focus("#canwait [data-url]")
     page_board.page.keyboard.press("Enter")
     assert page_board.messages("open") == [state["canWait"][0]["url"]]
+
+
+def test_the_note_opens_and_dismiss_tells_the_shell_and_keeps_it_away(built, page_board):
+    state = built["roomy"]
+    page_board.render(state)
+    assert page_board.look()["note"]["shown"]
+    page_board.page.click("#note summary")
+    assert page_board.page.evaluate("() => document.querySelector('#note details').open")
+    page_board.page.click("#note li[data-url]")
+    assert page_board.messages("open") == [state["note"]["done"][0]["url"]]
+    page_board.page.click("#note-dismiss")
+    assert page_board.messages("dismissNote") == [True]
+    assert not page_board.look()["note"]["shown"]
+    # A collect that was already running still carries the note; it must not come back.
+    page_board.render(state)
+    assert not page_board.look()["note"]["shown"]
+    # The next day's note is another note.
+    later = dict(state, note=dict(state["note"], day="2027-06-01"))
+    page_board.render(later)
+    assert page_board.look()["note"]["shown"]
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        7,
+        "note",
+        [],
+        {},
+        {"day": 7},
+        {"day": "2027-01-14"},
+        {"day": "2027-01-14", "done": 7, "open": [7, None], "tomorrow": {}},
+    ],
+)
+def test_a_note_of_the_wrong_shape_never_breaks_the_page(note, built, page_board):
+    before = page_board.look()
+    state = dict(built["quiet"], note=note)
+    page_board.render(state)
+    seen = page_board.look()
+    assert_panels_are_drawn(seen, state)
+    assert_no_markup_got_through(seen, before)
+    assert seen["note"]["shown"] == (isinstance(note, dict) and note.get("day") == "2027-01-14")
 
 
 def test_a_new_state_leaves_nothing_of_the_old_one(built, open_board):

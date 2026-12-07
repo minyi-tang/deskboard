@@ -52,6 +52,8 @@ def cases(state):
     can_wait = state["canWait"]
     seen.add(("can_wait", "not connected" if can_wait is None else size(can_wait)))
     seen.add(("warnings", size(state["warnings"])))
+    note = state["note"]
+    seen.add(("note", "none" if note is None else "worded by the " + note["wording"]))
     return seen
 
 
@@ -70,6 +72,7 @@ def test_the_scenarios_cover_every_panel_and_every_empty_state(built):
     wanted |= {("today", "to-dos " + how) for how in ("off", "none", "few", "many")}
     wanted |= {("can_wait", how) for how in ("not connected", "none", "few")}
     wanted |= {("warnings", "none"), ("warnings", "few")}
+    wanted |= {("note", how) for how in ("none", "worded by the agent", "worded by the board")}
     seen = set().union(*(cases(state) for state in built.values()))
     # needs_you, today and can_wait have no source to switch off, so only the config hides them.
     cfg, _ = config.from_dict({"board": {"panels": ["agents", "github"]}})
@@ -101,6 +104,9 @@ def test_hostile_strings_survive_the_pipeline_to_reach_the_page(built):
     assert state["leftOut"] == states.HOSTILE
     assert state["todos"][0] == states.HOSTILE
     assert state["triage"]["error"] == states.HOSTILE
+    note = state["note"]
+    assert note["summary"] == note["tomorrow"][0] == note["open"][0]["text"] == states.HOSTILE
+    assert [item.get("url") for item in note["done"]] == [states.HOSTILE_LINK, None]
 
 
 def test_the_touched_scenario_names_past_sessions_and_only_where_one_matches(built):

@@ -43,6 +43,8 @@ Two rules hold the design together:
 4. When `board.fonts` names font files, the shell reads them and calls `window.setFonts` with their contents as data URLs, once per change. The page itself can only read its own folder.
 5. Separately, every `agent.triage_minutes` (30 by default), the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
 
+6. When a collect says `timers.noteDue`, the shell runs `python3 -m deskboard note`, which writes today's end-of-day note. The collector only compares the clock with `agent.note_time` and looks for the file; the note itself is written by the separate command, so collecting still never calls a model.
+
 Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`DESKBOARD_HOME` overrides it):
 
 | File | Written by | Purpose |
@@ -51,6 +53,8 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `todo.md` | the user | Their own to-dos, one `- [ ] thing` per line; read by the to-do source, never written (`sources.todo.path` can name another file) |
 | `github.json` | GitHub source | Cache of the last good answer |
 | `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
+| `notes/<day>.json` | agent | The end-of-day note of one local day (`2026-03-02.json`): what got done, what is still open, what tomorrow starts with. The note source shows the newest one from before today |
+| `notes/dismissed` | note source | The day of the last note the user dismissed |
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run. The triage source reads it for the Today panel |
 | `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
 | `recall-index.sqlite3` | recall | A search index of session text, readable by the user only; see "Recall and its index" |
@@ -75,9 +79,10 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `canWait` | list or null | Items the agent judged not urgent |
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
 | `triage` | object or null | `{generatedAt, error}`: when the agent last read mail (epoch seconds, kept after the triage itself is too old to show, or null) and why its last run failed (one line, or null). Null while the agent is off |
+| `note` | object or null | Yesterday's end-of-day note, until dismissed: `{day, generatedAt, summary, done, open, tomorrow, wording}`. `done` and `open` are lists of `{text, url}` (`url` only when it is `https`), `tomorrow` is a list of strings. Drawn as one line under the headline |
 | `sources` | object | Which sources are connected: `agents` (any session source is on), `github`, `triage` |
 | `board` | object | `panels` to draw, in the order to place them, the `theme` name, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
-| `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
+| `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change. `noteDue` is true when `agent.note_time` has passed and today's note is not written; the shell then runs `python3 -m deskboard note` |
 | `notify` | list or null | Waits the shell should announce with a macOS notification: `{key, title, body, session, url}` for each session that has waited `board.notify_after_minutes` or longer. Null while `board.notify` is off. The page does not read it; see "Notifications" |
 | `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
@@ -88,6 +93,8 @@ A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on
 `lastTouched` on a `needsYou` item is the past session the item last came up in, `{title, repo, at}` (the session's title, its repository or null, and epoch seconds), or null when no session matches well enough. The page draws it as one line under the item, "Last touched Tue in <title>, <repo>", and hides the line when the panel has no room for it. See "Last touched" under "Recall and its index".
 
 `triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
+
+`note` comes from `sources/note.py`. It is the newest note from a day before today, so a note written at 18:00 appears the next morning, and it goes away when the user presses Dismiss (the page tells the shell, which runs `python3 -m deskboard note dismiss`), or by itself after four days. The file is cleaned again on every read: known fields, capped lengths and counts, `https` links only.
 
 `todos` comes from `sources/todo.py`, which reads the file on every collect, so checking a line off (`- [x]`) or deleting it removes it at the next refresh. Only lines of the form `- [ ] thing` count (`*` and `+` bullets and indented lines too); everything else in the file is ignored. The list is capped at 50 items of 120 characters, and the page shows as many as the Today panel has room for, with a count of the rest. To-dos are the user's own notes: they are not ranked into `needsYou` and do not change the headline.
 
