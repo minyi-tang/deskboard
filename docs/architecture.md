@@ -70,7 +70,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `sources` | object | Which sources are connected: `agents`, `github`, `triage` |
 | `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
-| `warnings` | list | Problems found in `config.toml` |
+| `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
 A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
 

@@ -35,6 +35,23 @@ header { display: flex; justify-content: space-between; align-items: flex-end; g
 h1 { margin: 0; font: 400 36px/44px var(--serif); }
 .meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding-bottom: 5px; font-size: 13px; line-height: 18px; color: var(--text-3); white-space: nowrap; }
 .meta b { font-size: 14.5px; line-height: 20px; font-weight: 500; color: var(--text); }
+/* Config warnings: one quiet line under the sync time. The full list opens over the board, so no panel moves. */
+.meta.warned { gap: 1px; }
+.warn { position: relative; max-width: 380px; }
+.warn summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; border-radius: 6px; }
+.warn summary::-webkit-details-marker { display: none; }
+.warn summary:hover, .warn[open] summary { color: var(--text-2); }
+.warn summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.warn .mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.warn .first { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.warn .count { flex: none; }
+.warn .all { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; width: 400px; max-height: 300px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 16px; white-space: normal; cursor: default;
+  background: rgba(34,43,58,0.9); border: 1px solid rgba(200,216,240,0.18); box-shadow: 0 12px 32px rgba(8,12,20,0.36);
+  -webkit-backdrop-filter: blur(28px); backdrop-filter: blur(28px); }
+.warn .all b { font-size: 13px; line-height: 18px; font-weight: 600; }
+.warn ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
+.warn li { overflow-wrap: anywhere; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380px, 32%) minmax(0, 1fr); gap: 16px; }
 .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -132,7 +149,12 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 <div id="board">
   <header>
     <h1 id="headline">Loading your day.</h1>
-    <div class="meta"><b id="date"></b><span id="synced">Waiting for the first sync.</span></div>
+    <div class="meta"><b id="date"></b><span id="synced">Waiting for the first sync.</span>
+      <details class="warn" id="warnings" hidden>
+        <summary><span class="mark" aria-hidden="true"></span><span class="first"></span><span class="count"></span></summary>
+        <div class="all"><b></b><ul></ul><span>The defaults are used instead. Fix config.toml and this goes away on the next refresh.</span></div>
+      </details>
+    </div>
   </header>
   <main>
     <section class="primary" id="needs"></section>
@@ -290,6 +312,19 @@ function layout(board) {
   }
 }
 
+// Problems found in config.toml (state.warnings). Hidden when there are none. Set with textContent, never as HTML.
+function renderWarnings(list) {
+  const el = document.getElementById('warnings');
+  const items = (Array.isArray(list) ? list : []).filter((w) => typeof w === 'string' && w.trim());
+  el.hidden = !items.length;
+  el.parentNode.classList.toggle('warned', items.length > 0);
+  if (!items.length) { el.open = false; return; }
+  el.querySelector('.first').textContent = 'Config: ' + items[0];
+  el.querySelector('.count').textContent = items.length > 1 ? '+' + (items.length - 1) + ' more' : '';
+  el.querySelector('b').textContent = plural(items.length, 'problem', 'problems') + ' in config.toml';
+  el.querySelector('ul').replaceChildren(...items.map((w) => { const li = document.createElement('li'); li.textContent = w; return li; }));
+}
+
 function paint() {
   if (!state) return;
   layout(state.board);
@@ -299,6 +334,7 @@ function paint() {
   const stale = now - state.generatedAt > 120;
   const left = state.leftOut ? ' ' + state.leftOut : '';
   document.getElementById('synced').textContent = (stale ? 'Last synced at ' : 'Synced at ') + clock(state.generatedAt) + '.' + left;
+  renderWarnings(state.warnings);
   renderNeeds(state.needsYou || []);
   renderAgents(state.agents, now);
   renderToday(state.today);
@@ -341,6 +377,9 @@ function openSession(id) {
 const follow = (t) => (t.dataset.session ? openSession(t.dataset.session) : open(t.dataset.url));
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-url], [data-session]'); if (t) follow(t); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url], [data-session]')) follow(e.target); });
+// The warnings list closes on a click anywhere else, or on Escape.
+document.addEventListener('click', (e) => { const w = document.getElementById('warnings'); if (!w.contains(e.target)) w.open = false; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('warnings').open = false; });
 
 // Tell the shell what actually reached the screen, so a broken render is detectable.
 function report() {

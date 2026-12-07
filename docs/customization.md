@@ -16,6 +16,8 @@ python3 -m deskboard config
 
 A setting with the wrong type, an unknown name or a value that makes no sense is ignored, the default is used, and the problem is listed under `warnings`.
 
+The board says so too. When the file has a mistake, a small line appears under the sync time at the top right, for example `Config: unknown setting board.acent +1 more`. Click it to see every problem; click anywhere else or press Escape to close the list. Fix the file and the line goes away on the next refresh. With no mistakes, nothing is shown.
+
 ## Examples
 
 Hide the GitHub panel and stop calling GitHub:
