@@ -7,12 +7,17 @@ item on the board can come with "you last touched this on Tuesday, in this
 session". The agent uses the same search for its briefs (deskboard.agent.brief).
 
 Mail is not searched here: that goes through the agent's mail tools.
+
+The logs are the only source of truth. deskboard.recall_index keeps a copy of
+their text in SQLite so that a search over a long window stays fast; when it
+cannot be used, the same search reads the log files directly.
 """
 
 import json
 import os
 import re
 
+from deskboard import recall_index
 from deskboard.sources.claude_sessions import log_paths, repo_of
 from deskboard.text import clip, parse_ts
 
@@ -46,52 +51,84 @@ def snippet(text, term):
     return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
 
 
-def search_log(path, terms, since):
-    """One session's match, or None. Every term must appear somewhere in it."""
-    # A cheap byte check before JSON parsing. Logs may escape non-ASCII text,
-    # so the shortcut is only safe when every term is ASCII.
-    needles = [t.encode("utf-8") for t in terms] if all(t.isascii() for t in terms) else []
-    title = cwd = best = None
-    last_ts = 0.0
-    found, hits = set(), 0
+def clean(text):
+    """Text that can be stored and printed: no NUL and no half of a surrogate pair."""
+    return text.replace("\x00", " ").encode("utf-8", "replace").decode("utf-8")
+
+
+def read_log(path, start=0, needles=()):
+    """What one log says from byte ``start`` on: (title, passages, end), or None.
+
+    A passage is (timestamp, "user" or "assistant", cwd, text). ``end`` is where
+    the last complete line stops; a line still being written is left for the
+    next read, which is how the index (deskboard.recall_index) reads only what a
+    log has gained. None means the log cannot be read, or ``start`` is not the
+    start of a line, so the log was rewritten since ``start`` was noted.
+
+    ``needles`` are lowercased byte strings: a line holding none of them is
+    skipped before it is parsed.
+    """
+    title, passages, end = None, [], start
     try:
-        handle = open(path, "rb")
+        with open(path, "rb") as handle:
+            if start:
+                handle.seek(start - 1)
+                if handle.read(1) != b"\n":
+                    return None
+            for raw in handle:
+                if not raw.endswith(b"\n"):
+                    break
+                end += len(raw)
+                if b'"type":"custom-title"' in raw:
+                    try:
+                        title = json.loads(raw).get("customTitle") or title
+                    except (ValueError, AttributeError):
+                        pass
+                    continue
+                if needles:
+                    lowered = raw.lower()
+                    if not any(n in lowered for n in needles):
+                        continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") not in ("user", "assistant"):
+                    continue
+                if d.get("isSidechain") or d.get("isMeta"):
+                    continue
+                ts = parse_ts(d.get("timestamp"))
+                if ts is None:
+                    continue
+                cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else None
+                for text in texts_of(d):
+                    # Text that opens with a tag was injected by the harness, not said.
+                    if text and not text.lstrip().startswith("<"):
+                        passages.append((ts, d["type"], cwd, clean(text)))
     except OSError:
         return None
-    with handle:
-        for raw in handle:
-            if b'"type":"custom-title"' in raw:
-                try:
-                    title = json.loads(raw).get("customTitle") or title
-                except ValueError:
-                    pass
-                continue
-            lowered = raw.lower()
-            if needles and not any(n in lowered for n in needles):
-                continue
-            try:
-                d = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(d, dict) or d.get("type") not in ("user", "assistant"):
-                continue
-            if d.get("isSidechain") or d.get("isMeta"):
-                continue
-            ts = parse_ts(d.get("timestamp"))
-            if ts is None or ts < since:
-                continue
-            cwd = d.get("cwd") or cwd
-            for text in texts_of(d):
-                low = text.lower()
-                matched = [t for t in terms if t in low]
-                if not matched or low.lstrip().startswith("<"):
-                    continue
-                found.update(matched)
-                hits += len(matched)
-                last_ts = max(last_ts, ts)
-                # Keep the passage that covers the most terms; later wins a tie.
-                if best is None or len(matched) >= best[0]:
-                    best = (len(matched), snippet(text, matched[0]), d["type"])
+    return (clean(title) if isinstance(title, str) else None), passages, end
+
+
+def match_of(path, title, passages, terms, since):
+    """One session's match, or None. Every term must appear somewhere in it."""
+    cwd = best = None
+    last_ts = 0.0
+    found, hits = set(), 0
+    for ts, speaker, where, text in passages:
+        if ts < since:
+            continue
+        low = text.lower()
+        matched = [t for t in terms if t in low]
+        if not matched:
+            continue
+        cwd = where or cwd
+        found.update(matched)
+        hits += len(matched)
+        last_ts = max(last_ts, ts)
+        # Keep the passage that covers the most terms; later wins a tie.
+        if best is None or len(matched) >= best[0]:
+            best = (len(matched), snippet(text, matched[0]), speaker)
     if best is None or len(found) < len(terms):
         return None
     return {
@@ -105,6 +142,17 @@ def search_log(path, terms, since):
     }
 
 
+def scan(files, terms):
+    """(path, title, passages) of every log, read from the files: the search with no index."""
+    # A cheap byte check before JSON parsing. Logs may escape non-ASCII text,
+    # so the shortcut is only safe when every term is ASCII.
+    needles = [t.encode("utf-8") for t in terms] if all(t.isascii() for t in terms) else []
+    for path, _, _ in files:
+        got = read_log(path, needles=needles)
+        if got:
+            yield path, got[0], got[1]
+
+
 def search(query, now, config):
     """Sessions that mention every word of ``query``, most relevant first."""
     terms = terms_of(query)
@@ -112,14 +160,25 @@ def search(query, now, config):
         return []
     settings = config["recall"]
     since = now - settings["window_days"] * 86400
-    results = []
+    files = []
     for path in log_paths(config["sources"]["claude_sessions"]):
         try:
-            if os.path.getmtime(path) < since:
-                continue
+            stat = os.stat(path)
         except OSError:
             continue
-        match = search_log(path, terms, since)
+        if stat.st_mtime >= since:
+            files.append((path, stat.st_mtime, stat.st_size))
+    sessions = None
+    if settings["index"]:
+        sessions = recall_index.sessions(files, terms, read_log)
+    else:
+        # Turning the index off also removes the copy of the session text it kept.
+        recall_index.forget()
+    if sessions is None:
+        sessions = scan(files, terms)
+    results = []
+    for path, title, passages in sessions:
+        match = match_of(path, title, passages, terms, since)
         if match:
             results.append(match)
     # More mentions first; among equals, the most recent.

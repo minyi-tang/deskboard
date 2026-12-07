@@ -181,6 +181,11 @@ Only point these at fonts you have the right to use, and do not add font files t
 |---|---|---|
 | `window_days` | `30` | How far back session search looks |
 | `limit` | `8` | Most sessions returned |
+| `index` | `true` | Keep a search index of session text, so a long `window_days` stays fast |
+
+With `index = true`, the first search reads every log inside the window and later searches read only the logs that changed. The index is one file, `recall-index.sqlite3`, in the support folder (`~/Library/Application Support/Deskboard/`). It holds the text of your prompts and Claude's answers from the logs inside the window, nothing older and no tool output, and only your user account can read it. It is a cache: delete it whenever you like and the next search builds it again. With `index = false`, every search reads the log files directly, gives the same results, and removes the index file if there is one.
+
+Raising `window_days` to a year works; expect the first search after that to take a while, because it reads a year of logs once.
 
 ## Launch at login
 

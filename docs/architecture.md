@@ -25,7 +25,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 | Sources | `deskboard/sources/` | Reading one place each and returning plain dicts | Call a model, or know about other sources |
 | Board | `deskboard/board.py` | Ranking source results into the state object | Read files or the network itself |
 | Agent | `deskboard/agent/` | Everything that needs a model, through Pi | Write to the board without validation |
-| Recall | `deskboard/recall.py` | Searching past sessions, with no model | Change anything it reads |
+| Recall | `deskboard/recall.py`, `deskboard/recall_index.py` | Searching past sessions, with no model | Change anything it reads |
 | Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
 | Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
 | Shell | `app/main.swift` | The desktop window, timers, opening links and sessions | Hold logic the tests cannot reach |
@@ -53,6 +53,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run. The triage source reads it for the Today panel |
 | `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
+| `recall-index.sqlite3` | recall | A search index of session text, readable by the user only; see "Recall and its index" |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -117,6 +118,25 @@ Copilot sessions (`sources/copilot_sessions.py`) come from `~/.copilot/session-s
 
 Events from sub-agents (those with an `agentId` or a `parentToolCallId`) are skipped; the parent's pending tool call stands for them. Copilot Chat in editors and the Copilot coding agent on github.com are not read.
 
+## Recall and its index
+
+`recall.search` finds the sessions that mention every word of a query. A word matches anywhere inside a word ("budget" finds "budgets"), in any script, whatever the case. Only what the user and Claude said counts: not tool output, not sub-agents, not text the harness injected, and nothing older than `recall.window_days`.
+
+There are two ways to get the passages, and one way to judge them:
+
+- `recall.scan` reads every log in the window. It needs nothing and is slow over a long window.
+- `recall_index.sessions` keeps the same passages in `recall-index.sqlite3`, an SQLite FTS5 table with the trigram tokenizer, and returns only those that hold a search word. A word of three characters or more is answered from the trigram index; a shorter one makes SQLite read every stored passage, which is slower but still far less than reading the logs.
+- `recall.match_of` decides what matches and builds the result from either. The index narrows the search and never judges it, which is why the two cannot disagree; `tests/test_recall_index.py` runs the same queries both ways.
+
+The index is a cache of the logs, never a second source of truth:
+
+- **Kept current on each search.** A log whose modification time and size are unchanged is not opened. A log that grew is read from where the last read stopped. A log that was rewritten is read again from the start. A log that is gone, or older than the window, is removed from the index.
+- **Rebuilt when it cannot be trusted.** A missing file, a file SQLite cannot read, or one written by another layout (`recall_index.VERSION`) is deleted and built again within the same search.
+- **Optional.** When Python's SQLite has no FTS5 or no trigram tokenizer (SQLite older than 3.34), when another process is writing the index, when the support folder cannot be written, or when `recall.index` is off, the search falls back to `recall.scan`.
+- **Private.** It holds session text, so it is created in the support folder with mode `0600` and is never written anywhere else. Tests build it from made-up logs under `tmp_path` only.
+
+Change `recall_index.VERSION` whenever the tables or what `recall.read_log` puts into them change, so that existing indexes are rebuilt.
+
 ## Safety rules
 
 These are requirements on every change, not suggestions.
@@ -151,4 +171,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 ## Testing
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall, the setup checks of `doctor` and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the setup checks of `doctor` and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

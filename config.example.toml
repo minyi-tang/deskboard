@@ -53,3 +53,4 @@ refresh_seconds = 20         # collect and redraw this often (5 to 3600)
 [recall]
 window_days = 30             # how far back session search looks
 limit = 8                    # most sessions returned
+index = true                 # keep a search index of session text in the support folder
