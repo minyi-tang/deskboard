@@ -1,6 +1,6 @@
 // Deskboard: a borderless window that sits on the desktop, above the wallpaper and
 // desktop icons and below every normal window. It shows web/index.html and feeds it
-// the JSON printed by `python3 -m deskboard collect` every 20 seconds.
+// the JSON printed by `python3 -m deskboard collect` on a timer (board.refresh_seconds).
 
 import Cocoa
 import WebKit
@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var collecting = false
     private var triaging = false
     private var loadedFonts = ""
+    // Seconds between runs. The defaults match deskboard/config.py; each collect may change them.
+    private var refreshEvery: TimeInterval = 20
+    private var triageEvery: TimeInterval = 30 * 60
 
     private let resources = Bundle.main.resourceURL!
     private let support = FileManager.default.homeDirectoryForCurrentUser
@@ -61,8 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Quit Deskboard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
-        triageTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.triage() }
+        scheduleRefresh()
+        scheduleTriage()
         triage()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -128,9 +131,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     self.note(["collectorFailed": Date().timeIntervalSince1970])
                     return
                 }
+                self.applyTimers(state["timers"] as? [String: Any])
                 self.applyFonts((state["board"] as? [String: Any])?["fonts"] as? [String: Any])
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
             }
+        }
+    }
+
+    private func scheduleRefresh() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: refreshEvery, repeats: true) { [weak self] _ in self?.refresh() }
+    }
+
+    private func scheduleTriage() {
+        triageTimer?.invalidate()
+        triageTimer = Timer.scheduledTimer(withTimeInterval: triageEvery, repeats: true) { [weak self] _ in
+            self?.triage()
+        }
+    }
+
+    // board.refresh_seconds and agent.triage_minutes arrive with every collect, already validated
+    // in deskboard/config.py. A timer is rebuilt only when its interval changed, and then counts
+    // from now. The floors repeat the config's, so a broken state object cannot make the app spin.
+    private func applyTimers(_ timers: [String: Any]?) {
+        if let seconds = (timers?["refreshSeconds"] as? NSNumber)?.doubleValue,
+           seconds.isFinite, seconds >= 5, seconds != refreshEvery {
+            refreshEvery = seconds
+            scheduleRefresh()
+        }
+        if let minutes = (timers?["triageMinutes"] as? NSNumber)?.doubleValue,
+           minutes.isFinite, minutes >= 5, minutes * 60 != triageEvery {
+            triageEvery = minutes * 60
+            scheduleTriage()
         }
     }
 

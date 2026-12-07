@@ -118,6 +118,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "leftOut",
         "sources",
         "board",
+        "timers",
         "warnings",
     }
     assert (state["agents"]["total"], state["agents"]["repos"]) == (4, 2)
@@ -127,6 +128,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "accent": "#D97757",
         "fonts": {"sans": None, "serif": None},
     }
+    assert state["timers"] == {"refreshSeconds": 20.0, "triageMinutes": 30.0}
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
 
@@ -183,3 +185,13 @@ def test_the_users_font_files_are_passed_to_the_shell(tmp_path):
     state = board.assemble(EMPTY, {}, None, NOW, cfg, warnings)
     assert state["board"]["fonts"] == {"sans": str(tmp_path / "sans.ttf"), "serif": None}
     assert state["warnings"] == []
+
+
+def test_timers_carry_the_configured_intervals_to_the_shell():
+    cfg, warnings = config.from_dict(
+        {"board": {"refresh_seconds": 60}, "agent": {"triage_minutes": 0.01}}
+    )
+    state = board.assemble(EMPTY, {}, None, NOW, cfg, warnings)
+    # The shell only ever sees validated values: the too-short triage interval is raised.
+    assert state["timers"] == {"refreshSeconds": 60.0, "triageMinutes": 5.0}
+    assert state["warnings"] == ["agent.triage_minutes must be between 5 and 1440; using 5"]

@@ -8,7 +8,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 
 | Command | When it runs | What it does |
 |---|---|---|
-| `python3 -m deskboard triage` | Every 30 minutes, from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
+| `python3 -m deskboard triage` | Every `agent.triage_minutes` (30 by default), from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
 | `python3 -m deskboard brief <subject>` | On demand | Gives the background on one thing: what it is, what was decided before, what is open |
 | `python3 -m deskboard recall <words>` | On demand, and inside `brief` | Searches past Claude sessions. No model. |
 

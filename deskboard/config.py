@@ -42,12 +42,14 @@ DEFAULTS = {
         "bin": "",
         "timeout_seconds": 300.0,
         "triage_ttl_hours": 2.0,
+        "triage_minutes": 30.0,
     },
     "board": {
         "panels": list(PANELS),
         "accent": "#D97757",
         "sans_font": "",
         "serif_font": "",
+        "refresh_seconds": 20.0,
     },
     "recall": {
         "window_days": 30.0,
@@ -58,6 +60,14 @@ DEFAULTS = {
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 FONT_TYPES = (".ttf", ".otf", ".woff", ".woff2")
 FONT_MAX_BYTES = 8 * 1024 * 1024
+
+# How often the shell runs each command: (section, key, lowest, highest). The floors keep a
+# typo from making the app spawn collectors back to back or call the model in a loop. The
+# ceilings keep the board from freezing: the shell only learns a new interval from a collect.
+INTERVALS = (
+    ("board", "refresh_seconds", 5.0, 3600.0),
+    ("agent", "triage_minutes", 5.0, 1440.0),
+)
 
 
 def font_file(value, name, warnings):
@@ -131,6 +141,15 @@ def validate(config, warnings):
         if config["sources"][section][key] <= 0:
             warnings.append("sources.%s.%s must be positive" % (section, key))
             config["sources"][section][key] = DEFAULTS["sources"][section][key]
+    for section, key, lowest, highest in INTERVALS:
+        value = config[section][key]
+        clamped = min(max(value, lowest), highest)
+        if clamped != value:
+            warnings.append(
+                "%s.%s must be between %g and %g; using %g"
+                % (section, key, lowest, highest, clamped)
+            )
+            config[section][key] = clamped
     return config
 
 

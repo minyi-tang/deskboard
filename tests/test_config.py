@@ -107,3 +107,39 @@ def test_font_must_be_a_font_file_of_a_sane_size(tmp_path):
         "board.sans_font must be a .ttf, .otf, .woff or .woff2 file",
         "board.serif_font is larger than 8 MB",
     ]
+
+
+def test_intervals_can_be_set_within_their_bounds():
+    cfg, warnings = config.from_dict(
+        {"board": {"refresh_seconds": 5}, "agent": {"triage_minutes": 90}}
+    )
+    assert cfg["board"]["refresh_seconds"] == 5.0
+    assert cfg["agent"]["triage_minutes"] == 90.0
+    assert warnings == []
+
+
+def test_intervals_are_clamped_so_a_typo_cannot_spin_or_freeze_the_app():
+    cfg, warnings = config.from_dict(
+        {"board": {"refresh_seconds": 0.2}, "agent": {"triage_minutes": -30}}
+    )
+    assert cfg["board"]["refresh_seconds"] == 5.0
+    assert cfg["agent"]["triage_minutes"] == 5.0
+    assert warnings == [
+        "board.refresh_seconds must be between 5 and 3600; using 5",
+        "agent.triage_minutes must be between 5 and 1440; using 5",
+    ]
+    cfg, warnings = config.from_dict(
+        {"board": {"refresh_seconds": 1e9}, "agent": {"triage_minutes": 1e9}}
+    )
+    assert cfg["board"]["refresh_seconds"] == 3600.0
+    assert cfg["agent"]["triage_minutes"] == 1440.0
+    assert len(warnings) == 2
+
+
+def test_an_interval_of_the_wrong_type_falls_back_to_the_default():
+    cfg, warnings = config.from_dict(
+        {"board": {"refresh_seconds": "fast"}, "agent": {"triage_minutes": True}}
+    )
+    assert cfg["board"]["refresh_seconds"] == 20.0
+    assert cfg["agent"]["triage_minutes"] == 30.0
+    assert len(warnings) == 2

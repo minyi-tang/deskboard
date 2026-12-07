@@ -25,6 +25,7 @@ model = ""                   # empty: Pi's default model
 bin = ""                     # empty: find pi on PATH, Homebrew or nvm
 timeout_seconds = 300
 triage_ttl_hours = 2         # ignore a triage older than this
+triage_minutes = 30          # run triage this often (5 to 1440)
 
 [board]
 # Panels to show. Remove a name to hide that panel.
@@ -33,6 +34,7 @@ accent = "#D97757"           # the "waiting on you" colour
 # Your own font files (.ttf, .otf, .woff, .woff2). Empty: the built-in fonts.
 sans_font = ""               # labels, lists and numbers
 serif_font = ""              # the headline and item titles
+refresh_seconds = 20         # collect and redraw this often (5 to 3600)
 
 [recall]
 window_days = 30             # how far back session search looks

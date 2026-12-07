@@ -30,16 +30,16 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 
 Two rules hold the design together:
 
-1. **Collecting never needs a model.** `python3 -m deskboard collect` runs every 20 seconds, so it reads local files and one cached GitHub call, nothing else. Anything that needs judgment (which mail matters, what a thread is about) is the agent's job, runs on its own timer, and leaves its result in a file the collector reads.
+1. **Collecting never needs a model.** `python3 -m deskboard collect` runs every 20 seconds (`board.refresh_seconds`), so it reads local files and one cached GitHub call, nothing else. Anything that needs judgment (which mail matters, what a thread is about) is the agent's job, runs on its own timer, and leaves its result in a file the collector reads.
 2. **The state object is the only contract with the page.** The page draws what it is given. It does not fetch, rank or guess.
 
 ## Data flow
 
-1. The shell runs `python3 -m deskboard collect` every 20 seconds.
+1. The shell runs `python3 -m deskboard collect` every `board.refresh_seconds` (20 by default).
 2. `board.build_state` loads the config, calls each source, and ranks the results.
 3. The JSON it prints is handed to `window.render(state)` in the page.
 4. When `board.fonts` names font files, the shell reads them and calls `window.setFonts` with their contents as data URLs, once per change. The page itself can only read its own folder.
-5. Separately, every 30 minutes, the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
+5. Separately, every `agent.triage_minutes` (30 by default), the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
 
 Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`DESKBOARD_HOME` overrides it):
 
@@ -67,6 +67,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
 | `sources` | object | Which sources are connected: `agents`, `github`, `triage` |
 | `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
+| `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
 | `warnings` | list | Problems found in `config.toml` |
 
 A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
