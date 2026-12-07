@@ -5,7 +5,7 @@ A board that covers your Mac desktop and answers one question: **what needs me r
 It watches the things that quietly wait on you (coding agents that stopped to ask something, pull requests with red checks, review requests, mail that needs a reply) and puts them in one ranked list, with everything else kept out of the way. When something does need you, the agent behind the board can tell you what it is about and where you left it.
 
 - **Needs you**: one queue across every source. Agents blocked on your answer come first.
-- **Agents**: every Claude session as a kanban of Waiting on you, Running and Ready to review, with the current step and a flag on sessions that went quiet.
+- **Agents**: every Claude and Copilot session as a kanban of Waiting on you, Running and Ready to review, with the current step and a flag on sessions that went quiet.
 - **Today**, **Can wait**: your next blocks and what is not urgent, from the agent's read of mail and calendar.
 - **GitHub**: your open pull requests, failing checks, reviews and assigned issues.
 
@@ -21,7 +21,7 @@ recall (past sessions)
 
 | Block | Where | What it does |
 |---|---|---|
-| Sources | `deskboard/sources/` | Read Claude session logs, GitHub and the triage file. No model. |
+| Sources | `deskboard/sources/` | Read Claude and Copilot session logs, GitHub and the triage file. No model. |
 | Board | `deskboard/board.py` | Rank everything into one state object |
 | Agent | `deskboard/agent/` | Run Pi for triage and briefs; validate what it returns |
 | Recall | `deskboard/recall.py` | Search past sessions for context |
@@ -84,11 +84,11 @@ It runs on Pi with a tool allowlist, read-only, and nothing it returns reaches t
 
 ## Status
 
-Working today: Claude sessions, GitHub, the board, customization, session recall, launch at login.
+Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.
 
 Built and unit-tested, but not yet run against real mail: the Pi triage and briefs.
 
-Not built yet: Copilot sessions, Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
+Not built yet: Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 
 ## Contributing
 

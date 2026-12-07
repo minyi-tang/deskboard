@@ -7,6 +7,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 ```
  sources ──────────────┐
   claude_sessions      │
+  copilot_sessions     │
   github               ├──▶ board ──▶ state object ──▶ page ──▶ Mac shell
   triage (file) ◀──┐   │    (rank)      (JSON)        (render)   (window, timers)
                    │   │
@@ -36,7 +37,7 @@ Two rules hold the design together:
 ## Data flow
 
 1. The shell runs `python3 -m deskboard collect` every `board.refresh_seconds` (20 by default).
-2. `board.build_state` loads the config, calls each source, and ranks the results.
+2. `board.build_state` loads the config, calls each source, merges the session sources into one set of lanes, and ranks the results.
 3. The JSON it prints is handed to `window.render(state)` in the page.
 4. When `board.fonts` names font files, the shell reads them and calls `window.setFonts` with their contents as data URLs, once per change. The page itself can only read its own folder.
 5. Separately, every `agent.triage_minutes` (30 by default), the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
@@ -68,18 +69,20 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `today` | object or null | `{now, next}` from the agent's triage |
 | `canWait` | list or null | Items the agent judged not urgent |
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
-| `sources` | object | Which sources are connected: `agents`, `github`, `triage` |
+| `sources` | object | Which sources are connected: `agents` (any session source is on), `github`, `triage` |
 | `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
 | `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
-A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
+A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
 
-`session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
+`session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
 
 ### How a session's status is decided
+
+Claude sessions (`sources/claude_sessions.py`, from `~/.claude/projects/*/*.jsonl`):
 
 | What the log shows | Status |
 |---|---|
@@ -92,6 +95,19 @@ Ranking in `needsYou`: sessions blocked on the user first, because an agent is i
 | Anything else | Not shown |
 
 A session waiting on a permission prompt looks the same in the log as one running a long command: the log gets the call when it is made and the decision only with the result, and nothing in between. So the prompt is recorded as it happens, by an opt-in Claude Code `PermissionRequest` hook (`deskboard/permission_hook.py`, installed with `python3 -m deskboard hook install`). The hook writes the session and the tool's name, never the tool's input, to `permission-prompts/<session>.json`. The source believes that file only while a call of that tool, made before the prompt, is still pending; once the prompt is answered the call gets its result and the session leaves the lane. Without the hook, such a session shows as Running with "no output for N min".
+
+Copilot sessions (`sources/copilot_sessions.py`) come from `~/.copilot/session-state/<id>/`, where the Copilot CLI and the Copilot desktop app both write `workspace.yaml` (name, repository) and `events.jsonl`:
+
+| What the events show | Status |
+|---|---|
+| An `ask_user` or `exit_plan_mode` call with no `tool.execution_complete` | Waiting on you |
+| A `permission.requested` with no `permission.completed` | Waiting on you |
+| A turn in progress with a tool call pending, newer than `stale_running_hours` | Running |
+| A turn in progress with no call pending, output in the last 10 minutes | Running |
+| `session.task_complete`, or a turn that ended with a reply and no tool call, newer than `done_window_hours` | Ready to review |
+| A turn cut short by `abort` or `session.shutdown`, or anything else | Not shown |
+
+Events from sub-agents (those with an `agentId` or a `parentToolCallId`) are skipped; the parent's pending tool call stands for them. Copilot Chat in editors and the Copilot coding agent on github.com are not read.
 
 ## Safety rules
 
@@ -127,4 +143,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 ## Testing
 
-`pytest` covers the Python package: session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

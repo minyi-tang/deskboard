@@ -51,6 +51,45 @@ def write_log(projects, name, lines, project="-Users-me-code-app", mtime=None):
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_real_home(tmp_path, monkeypatch):
+    """Default paths such as ~/.claude and ~/.copilot must never reach the real home folder."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+
+def event(ts, kind, agent=None, **data):
+    """One line of a Copilot events.jsonl."""
+    line = {"type": kind, "data": data, "id": "e", "timestamp": iso(ts), "parentId": None}
+    if agent:
+        line["agentId"] = agent
+    return line
+
+
+def write_copilot(root, name, events, workspace="", mtime=None):
+    """Write a session folder the way Copilot does: workspace.yaml and compact events.jsonl."""
+    folder = os.path.join(str(root), name)
+    os.makedirs(folder, exist_ok=True)
+    if workspace:
+        with open(os.path.join(folder, "workspace.yaml"), "w") as f:
+            f.write(workspace)
+    path = os.path.join(folder, "events.jsonl")
+    with open(path, "w") as f:
+        for line in events:
+            f.write(json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n")
+    mtime = NOW if mtime is None else mtime
+    os.utime(path, (mtime, mtime))
+    return folder
+
+
+@pytest.fixture
+def copilot(tmp_path):
+    folder = tmp_path / "copilot"
+    folder.mkdir()
+    return folder
+
+
 @pytest.fixture
 def projects(tmp_path):
     folder = tmp_path / "projects"
@@ -67,10 +106,15 @@ def support(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def settings(projects):
-    """Default config, reading sessions from the temporary projects folder."""
+def settings(projects, copilot):
+    """Default config, reading sessions from the temporary folders."""
     cfg, warnings = config.from_dict(
-        {"sources": {"claude_sessions": {"projects_dir": str(projects)}}}
+        {
+            "sources": {
+                "claude_sessions": {"projects_dir": str(projects)},
+                "copilot_sessions": {"sessions_dir": str(copilot)},
+            }
+        }
     )
     assert warnings == []
     return cfg

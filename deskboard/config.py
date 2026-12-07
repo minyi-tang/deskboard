@@ -29,6 +29,16 @@ DEFAULTS = {
             "quiet_after_seconds": 180.0,
             "ignore_repos": [],
         },
+        "copilot_sessions": {
+            "enabled": True,
+            "sessions_dir": "~/.copilot/session-state",
+            "scan_window_hours": 24.0,
+            "waiting_window_hours": 24.0,
+            "done_window_hours": 6.0,
+            "stale_running_hours": 2.0,
+            "quiet_after_seconds": 180.0,
+            "ignore_repos": [],
+        },
         "github": {
             "enabled": True,
             "refresh_seconds": 300.0,
@@ -136,6 +146,11 @@ def validate(config, warnings):
         ("claude_sessions", "done_window_hours"),
         ("claude_sessions", "stale_running_hours"),
         ("claude_sessions", "quiet_after_seconds"),
+        ("copilot_sessions", "scan_window_hours"),
+        ("copilot_sessions", "waiting_window_hours"),
+        ("copilot_sessions", "done_window_hours"),
+        ("copilot_sessions", "stale_running_hours"),
+        ("copilot_sessions", "quiet_after_seconds"),
         ("github", "refresh_seconds"),
     ):
         if config["sources"][section][key] <= 0:

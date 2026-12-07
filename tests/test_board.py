@@ -1,5 +1,5 @@
 from deskboard import board, config
-from tests.conftest import NOW, assistant, user, write_log
+from tests.conftest import NOW, assistant, event, user, write_copilot, write_log
 
 EMPTY = {"waiting": [], "running": [], "done": []}
 SESSION = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -75,6 +75,32 @@ def test_every_needs_you_item_has_the_same_fields():
     assert len(needs) == 3
     for n in needs:
         assert set(n) == {"source", "blocking", "title", "detail", "action", "url", "session"}
+
+
+def test_a_blocked_session_is_named_by_its_tool():
+    with_repo = dict(waiting(), tool="Copilot")
+    without = dict(waiting(repo=None), tool="Copilot")
+    needs = board.build_needs_you(dict(EMPTY, waiting=[with_repo, without]), {}, None, NOW)
+    assert needs[0]["detail"] == "Copilot in app (Set up storage) has been paused for 4 min."
+    assert needs[1]["detail"] == "A Copilot session (Set up storage) has been paused for 4 min."
+
+
+def test_lanes_from_every_session_source_are_merged_in_panel_order():
+    claude = {
+        "waiting": [{"tool": "Claude", "since": NOW - 60}],
+        "running": [{"tool": "Claude", "lastAt": NOW - 5}],
+        "done": [{"tool": "Claude", "finishedAt": NOW - 500}],
+    }
+    copilot = {
+        "waiting": [{"tool": "Copilot", "since": NOW - 600}],
+        "running": [{"tool": "Copilot", "lastAt": NOW - 400, "quietFor": 400}],
+        "done": [{"tool": "Copilot", "finishedAt": NOW - 100}],
+    }
+    lanes = board.merge_lanes([claude, copilot])
+    # Longest wait, quietest run and latest finish come first, whichever tool they are from.
+    assert [s["tool"] for s in lanes["waiting"]] == ["Copilot", "Claude"]
+    assert [s["tool"] for s in lanes["running"]] == ["Copilot", "Claude"]
+    assert [s["tool"] for s in lanes["done"]] == ["Copilot", "Claude"]
 
 
 def test_triage_items_without_a_title_or_with_a_bad_link_are_made_safe():
@@ -187,7 +213,27 @@ def test_a_disabled_source_hides_its_panel():
     assert state["sources"]["github"] is False
 
 
-def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
+def test_the_agents_panel_stays_while_any_session_source_is_on():
+    off = {"enabled": False}
+    cfg, _ = config.from_dict({"sources": {"claude_sessions": off}})
+    state = board.assemble(EMPTY, {}, None, NOW, cfg)
+    assert "agents" in state["board"]["panels"] and state["sources"]["agents"] is True
+    cfg, _ = config.from_dict({"sources": {"claude_sessions": off, "copilot_sessions": off}})
+    state = board.assemble(EMPTY, {}, None, NOW, cfg)
+    assert "agents" not in state["board"]["panels"] and state["sources"]["agents"] is False
+
+
+def test_build_state_runs_the_sources_end_to_end(projects, copilot, support, settings):
+    write_copilot(
+        copilot,
+        "c1",
+        [
+            event(NOW - 900, "user.message", content="tidy the docs"),
+            event(NOW - 890, "assistant.turn_start", turnId="0"),
+            event(NOW - 600, "session.task_complete", summary="Docs tidied.", success=True),
+        ],
+        workspace="repository: me/site\n",
+    )
     write_log(
         projects,
         SESSION,
@@ -210,7 +256,9 @@ def test_build_state_runs_the_sources_end_to_end(projects, support, settings):
     assert state["needsYou"][0]["action"] == "Open"
     assert state["needsYou"][0]["session"] == SESSION
     assert state["agents"]["waiting"][0]["session"] == SESSION
-    assert state["agents"]["total"] == 1
+    assert state["agents"]["total"] == 2
+    assert [s["tool"] for s in state["agents"]["waiting"]] == ["Claude"]
+    assert [(s["tool"], s["repo"]) for s in state["agents"]["done"]] == [("Copilot", "site")]
     assert "github" not in state["board"]["panels"]
 
 

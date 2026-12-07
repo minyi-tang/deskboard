@@ -49,7 +49,7 @@ done_window_hours = 24
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Read Claude session logs. Off hides the Agents panel. |
+| `enabled` | `true` | Read Claude session logs. The Agents panel hides when this and `sources.copilot_sessions` are both off. |
 | `projects_dir` | `~/.claude/projects` | Where the logs are |
 | `scan_window_hours` | `24` | Only read logs touched this recently |
 | `waiting_window_hours` | `24` | A session waiting on you stays visible this long |
@@ -77,6 +77,21 @@ python3 -m deskboard hook remove
 ```
 
 `hook remove` takes the entry out and deletes what the hook recorded.
+
+### `[sources.copilot_sessions]`
+
+Sessions of the GitHub Copilot CLI and the Copilot desktop app, which both keep their logs in `~/.copilot/session-state`. They share the Agents panel with Claude sessions, marked `Copilot`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Read Copilot session logs |
+| `sessions_dir` | `~/.copilot/session-state` | Where the session folders are |
+| `scan_window_hours` | `24` | Only read logs touched this recently |
+| `waiting_window_hours` | `24` | A session waiting on you stays visible this long |
+| `done_window_hours` | `6` | A finished turn stays in Ready to review this long |
+| `stale_running_hours` | `2` | A tool call pending longer than this was abandoned |
+| `quiet_after_seconds` | `180` | Flag a running session with no output for this long |
+| `ignore_repos` | `[]` | Repository names whose sessions never show |
 
 ### `[sources.github]`
 
