@@ -294,7 +294,9 @@ const mins = (sec) => { const m = Math.max(1, Math.floor(sec / 60)); return m < 
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day' : ' days') : Math.floor(d / 7) + ' weeks'; };
 const where = (s) => (s.tool || 'Agent') + (s.repo ? ' in ' + s.repo : '');
-const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+// Counts are written into markup, so anything that is not a number becomes 0.
+const num = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0);
+const plural = (n, one, many) => num(n) + ' ' + (num(n) === 1 ? one : many);
 
 // "Last touched Tue in <session>, <repo>" from an item's lastTouched, or '' when there is nothing to say.
 function touchedLine(n, now) {
@@ -452,7 +454,7 @@ function renderAgents(a, now) {
   const el = document.getElementById('agents');
   const head = '<div class="head"><h2>' + BOT + 'Agents</h2><span class="sub">' + (a.total ? plural(a.total, 'session', 'sessions') + (a.repos ? ' in ' + plural(a.repos, 'repo', 'repos') : '') : 'No active sessions') + '</span></div>';
   const quiet = (s) => (s.quietFor ? 'no output for ' + mins(s.quietFor + (now - state.generatedAt)) : '');
-  const step = (s) => (s.total ? 'step ' + s.step + ' of ' + s.total : '');
+  const step = (s) => (num(s.total) ? 'step ' + num(s.step) + ' of ' + num(s.total) : '');
 
   const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
     (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
@@ -559,7 +561,7 @@ function renderGitHub(g) {
   const el = document.getElementById('github');
   let html = '<div class="head"><h2>GitHub</h2><span class="sub">' + (g.error && g.fetchedAt ? 'Last synced ' + clock(g.fetchedAt) : '') + '</span></div>';
   if (g.error && !g.fetchedAt) { el.innerHTML = html + '<div class="empty">Could not reach GitHub through the gh command line tool. Run gh auth status in a terminal to check the login.</div>'; return; }
-  const stat = (label, n) => '<div class="' + (n ? '' : 'zero') + '"><span>' + label + '</span><b>' + n + '</b></div>';
+  const stat = (label, n) => '<div class="' + (num(n) ? '' : 'zero') + '"><span>' + label + '</span><b>' + num(n) + '</b></div>';
   html += '<div class="stats">' + stat('Your open pull requests', g.openPRs) + stat('With failing checks', g.failing.length)
     + stat('Waiting on your review', g.reviewRequestedCount) + stat('Issues assigned to you', g.assignedCount) + '</div>';
   const top = [].concat(g.reviewRequested.map((p) => [p, 'review requested']), g.changesRequested.map((p) => [p, 'changes requested']),

@@ -31,7 +31,7 @@ from deskboard.text import clip
 
 CACHE_FILE = "last-touched.json"
 # Raise this when what an entry holds, or the matching rule, changes: older answers are dropped.
-VERSION = 1
+VERSION = 2
 # How long an answer stands before the item is searched again. A session that
 # touches the item later shows up within this time.
 TTL_SECONDS = 600.0
@@ -47,6 +47,10 @@ TOGETHER = 0.75
 # answer mentions many things, and words from its two ends are not one subject.
 SPAN_CHARS = 240
 TITLE_CHARS = 64
+# A run of non-ASCII characters longer than this is a phrase, not a word.
+CJK_RUN = 3
+# A term split into its ASCII and non-ASCII runs.
+MIXED = re.compile(r"[\x00-\x7f]+|[^\x00-\x7f]+")
 
 # Words that say nothing about a subject: grammar, and the verbs every pull request title has.
 STOPWORDS = frozenset(
@@ -62,17 +66,33 @@ STOPWORDS = frozenset(
 )
 
 
+def spread(items, limit):
+    """At most ``limit`` of ``items``, evenly spaced, always with the first and the last."""
+    if len(items) <= limit:
+        return items
+    return [items[round(i * (len(items) - 1) / (limit - 1))] for i in range(limit)]
+
+
 def key_words(subject):
     """The words of a subject worth searching for, in order, at most MAX_WORDS."""
     words = []
-    for word in recall.terms_of(subject if isinstance(subject, str) else ""):
-        word = word.strip("-./_")
-        # Two letters are noise in English; two characters can be a whole word elsewhere.
-        if len(word) < (3 if word.isascii() else 2):
-            continue
-        if word in STOPWORDS or word.isdigit() or word in words:
-            continue
-        words.append(word)
+    for term in recall.terms_of(subject if isinstance(subject, str) else ""):
+        # "看到github" is two words: scripts without spaces run straight into Latin ones.
+        for word in MIXED.findall(term):
+            word = word.strip("-./_")
+            if not word.isascii() and len(word) > CJK_RUN:
+                # A sentence written without spaces is one "word". Its two-character pieces
+                # stand in for words: a message holding most of them close together says
+                # the same thing.
+                pieces = [word[i : i + 2] for i in range(len(word) - 1)]
+                words.extend(p for p in spread(pieces, MAX_WORDS) if p not in words)
+                continue
+            # Two letters are noise in English; two characters can be a whole word elsewhere.
+            if len(word) < (3 if word.isascii() else 2):
+                continue
+            if word in STOPWORDS or word.isdigit() or word in words:
+                continue
+            words.append(word)
     return words[:MAX_WORDS]
 
 
