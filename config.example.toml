@@ -28,6 +28,10 @@ enabled = true
 refresh_seconds = 300        # call GitHub at most this often
 group_failing_above = 2      # more failing PRs than this become one line
 
+[sources.todo]
+enabled = true               # show "- [ ] thing" lines from your to-do file in Today
+path = ""                    # empty: todo.md in the support folder, beside config.toml
+
 [agent]
 enabled = false              # true once Pi is signed in and has mail tools
 tools = "mcp__gmail__*,mcp__calendar__*"   # the only tools the agent may use

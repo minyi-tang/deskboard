@@ -136,6 +136,15 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .note { display: flex; gap: 6px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 .note .mark { margin-top: 6px; }
 .note.foot { margin-top: -2px; }
+/* Your own to-dos (todo.md): quiet rows under the calendar. A row that does not fit is hidden, never cut.
+   contain: size keeps a long list from making the panel taller: it takes the room left over and no more. */
+.todos { flex: 1; min-height: 0; contain: size; overflow: hidden; display: flex; flex-direction: column; gap: 6px; padding: 0 14px; }
+.todo { flex: none; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.todo[hidden] { display: none; }
+.todo .box { width: 11px; height: 11px; border: 1.5px solid var(--text-4); border-radius: 3.5px; }
+.todo .n { padding-left: 12px; color: var(--text-3); white-space: nowrap; }
+.todos.alone { padding: 0; gap: 10px; }
+.todos.alone .todo { grid-template-columns: 23px minmax(0, 1fr) auto; font-size: 14.5px; line-height: 20px; color: var(--text); }
 .list { display: flex; flex-direction: column; gap: 14px; }
 .stats { display: flex; flex-direction: column; gap: 8px; }
 .stats > div { display: flex; justify-content: space-between; gap: 12px; }
@@ -258,30 +267,62 @@ function renderAgents(a, now) {
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
 }
 
+// The user's own to-dos (state.todos). Built with textContent, never as HTML.
+function todoList(items, alone) {
+  const list = document.createElement('div');
+  list.className = 'todos' + (alone ? ' alone' : '');
+  list.dataset.total = items.length;
+  // More rows than any window can show are not worth building; the count still covers them.
+  for (const text of items.slice(0, 12)) {
+    const row = document.createElement('div'); row.className = 'todo';
+    const box = document.createElement('span'); box.className = 'box'; box.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span'); label.className = 'one-line'; label.textContent = text;
+    const more = document.createElement('span'); more.className = 'n';
+    row.append(box, label, more); list.appendChild(row);
+  }
+  return list;
+}
+// Show as many to-dos as the panel has room for, and say on the last one how many are left.
+function fitTodos() {
+  const list = document.querySelector('#today .todos');
+  if (!list) return;
+  const rows = [...list.children], total = Number(list.dataset.total) || rows.length;
+  for (const r of rows) { r.hidden = false; r.lastChild.textContent = ''; }
+  let shown = rows.length;
+  while (shown > 0 && list.scrollHeight > list.clientHeight + 1) rows[--shown].hidden = true;
+  if (shown > 0 && shown < total) rows[shown - 1].lastChild.textContent = '+' + (total - shown) + ' more';
+}
+
 // status is state.triage: when the agent last read mail and why its last try failed. Null while the agent is off,
 // and then the panel is drawn as it always was. Both strings are set with textContent, never as HTML.
-function renderToday(t, status, now) {
+// todos is state.todos: the user's own list, drawn under the calendar, or on its own when there is no calendar.
+function renderToday(t, status, todos, now) {
   const el = document.getElementById('today');
+  todos = (Array.isArray(todos) ? todos : []).filter((x) => typeof x === 'string' && x.trim());
   const read = status && typeof status.generatedAt === 'number' ? status.generatedAt : 0;
   const error = status && typeof status.error === 'string' ? status.error.trim() : '';
   let html = '<div class="head"><h2>Today</h2><span class="sub one-line"></span></div>';
   const finish = (body) => {
     el.innerHTML = html + body;
     el.querySelector('.sub').textContent = read ? 'Mail read ' + mins(now - read) + ' ago' : 'Now ' + clock(now);
-    if (!error) return;
-    const note = el.appendChild(document.createElement('div'));
-    note.className = t ? 'note foot' : 'note';
-    note.title = error;
-    note.innerHTML = '<span class="mark" aria-hidden="true"></span><span class="two-lines"></span>';
-    note.lastChild.textContent = 'Mail could not be read: ' + error;
+    if (todos.length) el.appendChild(todoList(todos, !t));
+    if (error) {
+      const note = el.appendChild(document.createElement('div'));
+      note.className = t ? 'note foot' : 'note';
+      note.title = error;
+      note.innerHTML = '<span class="mark" aria-hidden="true"></span><span class="two-lines"></span>';
+      note.lastChild.textContent = 'Mail could not be read: ' + error;
+    }
+    // Last, once everything else in the panel has taken its room.
+    fitTodos();
   };
-  if (!t) { finish(error ? '' : '<div class="empty">Your calendar is not connected yet. Once the triage agent runs, the current block and the next three things appear here.</div>'); return; }
+  if (!t) { finish(error || todos.length ? '' : '<div class="empty">Your calendar is not connected yet. Once the triage agent runs, the current block and the next three things appear here.</div>'); return; }
   if (t.now) {
     html += '<div class="now"><span class="serif">' + esc(t.now.title) + '</span><span class="small" style="color:var(--text-2)">' + esc(t.now.note || '') + '</span>'
       + (typeof t.now.progress === 'number' ? '<div class="bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, t.now.progress * 100)) + '%"></i></div>' : '') + '</div>';
   }
-  // The note takes two lines; beside a current block that is the room of the third row.
-  html += '<div class="next">' + (t.next || []).slice(0, error && t.now ? 2 : 3).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
+  // The note takes two lines; beside a current block that is the room of the third row. To-dos take a row's room too.
+  html += '<div class="next">' + (t.next || []).slice(0, 3 - (error && t.now ? 1 : 0) - (todos.length ? 1 : 0)).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
   finish('');
 }
 
@@ -356,7 +397,7 @@ function paint() {
   renderWarnings(state.warnings);
   renderNeeds(state.needsYou || []);
   renderAgents(state.agents, now);
-  renderToday(state.today, state.triage, now);
+  renderToday(state.today, state.triage, state.todos, now);
   renderCanWait(state.canWait);
   if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
   report();
@@ -412,7 +453,7 @@ function report() {
 function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
 // With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
 function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
-addEventListener('resize', () => { fit(); size(); });
+addEventListener('resize', () => { fit(); size(); fitTodos(); });
 fit(); size();
 setInterval(paint, 30000);
 

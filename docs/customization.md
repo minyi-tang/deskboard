@@ -101,6 +101,38 @@ Sessions of the GitHub Copilot CLI and the Copilot desktop app, which both keep 
 | `refresh_seconds` | `300` | Call GitHub at most this often |
 | `group_failing_above` | `2` | More failing pull requests than this become one line |
 
+### `[sources.todo]`
+
+Your own to-dos, shown in the Today panel. Create a plain text file named `todo.md` in the support folder, beside `config.toml`:
+
+```
+~/Library/Application Support/Deskboard/todo.md
+```
+
+and write one to-do per line, as a Markdown checkbox:
+
+```markdown
+- [ ] Call the bank
+- [ ] Send the signed form
+- [x] Book the dentist
+```
+
+Every `- [ ]` line shows in Today, in the order of the file. To finish one, change it to `- [x]` or delete the line; it leaves the board at the next refresh. Other lines (headings, notes, blank lines) are ignored, so the file can hold more than the list. `*` and `+` work as the bullet too, and a line may be indented. Deskboard only reads the file and never changes it.
+
+Today shows as many to-dos as it has room for, under the calendar when the agent is connected, and says how many more there are. To-dos do not count in the headline or in Needs you.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Read the to-do file. With no file, nothing is shown. |
+| `path` | `""` | The file to read. Empty means `todo.md` in the support folder. `~` works; a name without a folder is looked for in the support folder. |
+
+For example, to use a list you already keep elsewhere:
+
+```toml
+[sources.todo]
+path = "~/Documents/notes/todo.md"
+```
+
 ### `[agent]`
 
 See [agent.md](agent.md) for setup.
