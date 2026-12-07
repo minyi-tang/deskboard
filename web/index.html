@@ -100,7 +100,8 @@ h1 { margin: 0; font: 400 36px/44px var(--serif); }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(380px, 32%) minmax(0, 1fr); gap: 16px; }
 .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
-.bottom { flex: 0 0 316px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
+/* grid-template-rows gives the row all of the 316px. Without it WebKit makes the row as tall as its content, and the panels stop short. */
+.bottom { flex: 0 0 316px; display: grid; grid-auto-flow: column; grid-template-rows: minmax(0, 1fr); grid-auto-columns: minmax(0, 1fr); gap: 16px; }
 section[hidden], .right[hidden], .bottom[hidden] { display: none; }
 .needs-last main { grid-template-columns: minmax(0, 1fr) minmax(380px, 32%); }
 main.no-needs { grid-template-columns: minmax(0, 1fr); }
@@ -169,7 +170,8 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .aside button:hover { background: rgba(var(--glass),0.16); color: var(--text); }
 /* Clicked, and waiting for the next collect to take it away. */
 .going { opacity: .4; pointer-events: none; }
-.need[hidden] { display: none; }
+/* A row that does not fit is hidden, never cut: fitNeeds in Needs you, fitRows in the lanes. */
+.need[hidden], .card[hidden], .row[hidden] { display: none; }
 /* "What is this?": a text action beside Open. The brief opens inside its item, in a box that scrolls
    rather than grows; the rows that no longer fit under it are hidden and counted, never cut. */
 .acts { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
@@ -328,8 +330,8 @@ function fillBrief(el, scrolled) {
   box.classList.toggle('dim', b.status !== 'ok');
   box.scrollTop = scrolled;
 }
-// Fit the panel: last-touched lines give way first (fitTouched). Then, to make room for an open brief,
-// rows are hidden from the bottom until the panel fits, and counted with the rest.
+// Fit the panel: last-touched lines give way first (fitTouched). Then rows are hidden from the bottom until the
+// panel fits, and counted with the rest: a row is never cut. The row whose brief is open stays.
 function fitNeeds() {
   const el = document.getElementById('needs'), more = el.querySelector('.more');
   if (!more || !state) return;
@@ -339,7 +341,7 @@ function fitNeeds() {
   const spare = rows.filter((r) => !r.querySelector('.brief'));
   const say = () => { const left = (state.needsYou || []).length - 1 - rows.filter((r) => !r.hidden).length; more.hidden = left <= 0; more.textContent = left + ' more after these.'; };
   say();
-  while (el.querySelector('.brief') && el.scrollHeight > el.clientHeight + 1 && spare.length) { spare.pop().hidden = true; say(); }
+  while (el.scrollHeight > el.clientHeight + 1 && spare.length) { spare.pop().hidden = true; say(); }
 }
 function askBrief(id) {
   if (!safeBrief(id) || !state) return;
@@ -443,8 +445,7 @@ function lane(kind, label, icon, list, cap, card, row, emptyText) {
   const roomy = list.length <= 3;
   const shown = list.slice(0, roomy ? 3 : cap);
   html += shown.map(roomy ? card : row).join('');
-  if (list.length > shown.length) html += '<div class="sub">' + (list.length - shown.length) + ' more</div>';
-  return html + '</div>';
+  return html + '<div class="sub" data-rest="' + (list.length - shown.length) + '" data-words=" more"></div></div>';
 }
 
 function renderAgents(a, now) {
@@ -471,6 +472,19 @@ function renderAgents(a, now) {
     'Nothing finished in the last few hours.');
 
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
+}
+
+// Each lane ends with a line that counts what is left out (Needs you does the same in fitNeeds). Show as many rows as there is room for:
+// one that does not fit is hidden and counted there. The first row always stays.
+function fitRows() {
+  for (const tail of document.querySelectorAll('[data-rest]')) {
+    const box = tail.parentNode, rows = [...box.children].filter((r) => r.matches('.card, .row'));
+    let rest = Number(tail.dataset.rest) || 0, shown = rows.length;
+    const count = () => { tail.hidden = !rest; tail.textContent = rest ? rest + tail.dataset.words : ''; };
+    for (const r of rows) r.hidden = false;
+    count();
+    while (shown > 1 && box.scrollHeight > box.clientHeight + 1) { rows[--shown].hidden = true; rest++; count(); }
+  }
 }
 
 // The user's own to-dos (state.todos). Built with textContent, never as HTML.
@@ -661,6 +675,7 @@ function paint() {
   renderToday(state.today, state.triage, state.todos, now);
   renderCanWait(state.canWait);
   if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
+  fitRows();
   report();
 }
 
@@ -735,7 +750,7 @@ function report() {
 function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
 // With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
 function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
-addEventListener('resize', () => { fit(); size(); fitTodos(); fitNeeds(); });
+addEventListener('resize', () => { fit(); size(); fitRows(); fitTodos(); fitNeeds(); });
 fit(); size();
 setInterval(paint, 30000);
 

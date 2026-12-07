@@ -1,8 +1,11 @@
 name: Page Test
 
 # Draws web/index.html in a headless browser from states the real pipeline
-# builds, and checks what reached the DOM. A separate job, because it needs
-# Playwright and a browser and the unit tests must keep needing nothing.
+# builds, and checks what reached the DOM and where it landed: a panel that
+# leaves the window, covers another or cuts off its content fails the job.
+# Pictures of every board are kept as an artifact for a reviewer to look at.
+# A separate job, because it needs Playwright and a browser and the unit
+# tests must keep needing nothing.
 on:
   pull_request:
   push:
@@ -46,4 +49,16 @@ jobs:
           DESKBOARD_PAGE_BROWSER: ${{ matrix.browser }}
           # Without a browser these tests skip; here that must be a failure.
           DESKBOARD_PAGE_TESTS: '1'
+          # The layout check saves its pictures here.
+          DESKBOARD_PAGE_SHOTS: page-screenshots
         run: pytest tests/page -v
+
+      - name: Upload the screenshots
+        # On failure most of all: the boards that failed are outlined in red.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-screenshots-${{ matrix.browser }}
+          path: page-screenshots/
+          if-no-files-found: error
+          retention-days: 14

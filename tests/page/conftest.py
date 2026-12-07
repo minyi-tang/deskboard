@@ -134,7 +134,10 @@ class Board:
 
 @pytest.fixture
 def open_board(browser):
-    """Open the page: ``open_board()`` gives a fresh Board. Any page error fails the test."""
+    """Open the page: ``open_board()`` gives a fresh Board. Any page error fails the test.
+
+    ``open_board((width, height))`` opens it in a window of that size.
+    """
     context = browser.new_context(
         viewport={"width": 1440, "height": 900}, locale="en-US", timezone_id="UTC"
     )
@@ -143,8 +146,10 @@ def open_board(browser):
     context.add_init_script(BRIDGE)
     boards = []
 
-    def opened():
+    def opened(size=None):
         page = context.new_page()
+        if size:
+            page.set_viewport_size({"width": size[0], "height": size[1]})
         page.clock.set_fixed_time(PAGE_TIME)
         made = Board(page)
         page.goto(PAGE.as_uri())

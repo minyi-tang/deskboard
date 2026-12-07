@@ -263,6 +263,7 @@ BRIEF = """() => {
     overflow: el.scrollHeight > el.clientHeight + 1,
   };
 }"""
+ON_SCREEN = "() => [...document.querySelectorAll('#needs [data-brief]')].filter((b) => b.getClientRects().length).map((b) => b.dataset.brief)"
 ITEM_ID = re.compile(r"[0-9a-f]{16}")
 
 
@@ -295,7 +296,8 @@ def test_what_is_this_shows_the_brief_inside_its_item(which, built, page_board):
     state = built["busy"]
     before = page_board.look()
     page_board.render(state)
-    offered = page_board.page.evaluate(BRIEF)["asks"]
+    # Only the rows the panel has room for can be asked about; the rest are hidden and counted.
+    offered = page_board.page.evaluate(ON_SCREEN)
     assert len(offered) > 2
     # The other item is one the open brief can never push out of the panel.
     item, other = offered[which], offered[1 + which]
@@ -325,7 +327,7 @@ def test_what_is_this_shows_the_brief_inside_its_item(which, built, page_board):
     # A second click puts it away, a third brings it back without asking the shell again.
     seen = ask(page_board, item)
     assert seen["boxes"] == 0 and seen["open"] == []
-    assert page_board.page.evaluate(BRIEF)["asks"] == offered
+    assert page_board.page.evaluate(ON_SCREEN) == offered
     seen = ask(page_board, item)
     assert seen["text"] == brief and page_board.messages("brief") == [item]
 
@@ -621,7 +623,11 @@ def test_the_bar_shows_only_under_the_pointer_and_covers_nothing(name, built, pa
     assert before["bars"], "nothing to hover"
     assert all(bar["opacity"] == "0" and not bar["clickable"] for bar in before["bars"])
     for n, resting in enumerate(before["bars"]):
-        page.locator("#needs .featured, #needs .need").nth(n).hover()
+        row = page.locator("#needs .featured, #needs .need").nth(n)
+        if not row.is_visible():
+            # The panel had no room for this row: it is hidden and counted, and cannot be pointed at.
+            continue
+        row.hover()
         page.wait_for_function(
             "(n) => getComputedStyle(document.querySelectorAll('#needs .aside')[n]).opacity === '1'",
             arg=n,

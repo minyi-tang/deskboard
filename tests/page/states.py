@@ -340,6 +340,44 @@ def busy(root):
     )
 
 
+# Long enough to fill every line the page gives it.
+LONG = "Move the nightly import over to the new queue and keep the old one running until the numbers agree"
+
+
+def crowded(root):
+    """Three sessions in every lane, drawn as cards, and every title and note as long as they come."""
+    ask, note = LONG + "?", LONG + ". " + LONG + "."
+    wordy = [
+        {"source": name, "title": LONG, "detail": note, "url": "https://mail.example.test/%d" % n}
+        for n, name in enumerate(("gmail", "slack", "teams", "calendar", "mail", "gmail"))
+    ]
+    today = {
+        "now": {"title": LONG, "note": LONG, "progress": 0.9},
+        "next": [{"time": "23:59", "title": LONG, "note": LONG, "suggested": True}] * 3,
+    }
+    later = [{"title": LONG, "when": LONG, "url": "https://mail.example.test/9"}] * 4
+    return build(
+        root,
+        claude=[claude("waiting", n, LONG, "import-service", ask) for n in (1, 2)]
+        + [claude("running", n, LONG, "import-service", LONG, age=30) for n in (3, 4)]
+        + [claude("done", n, LONG, "import-service", note) for n in (5, 6)],
+        copilot=[
+            copilot("waiting", 7, LONG, "import-service", ask),
+            copilot("running", 8, LONG, "import-service", age=1500),
+            copilot("done", 9, LONG, "import-service", note),
+        ],
+        gh=answer(
+            mine=[pull(LONG, "import-service", n, checks="FAILURE") for n in (1, 2)],
+            review=[pull(LONG, "import-service", n) for n in (3, 4)],
+            assigned=[pull(LONG, "import-service", 5)],
+        ),
+        triage={"headline": LONG, "needsYou": wordy, "canWait": later, "today": today},
+        failed=LONG,
+        todos=[LONG] * 8,
+        overrides=AGENT_ON,
+    )
+
+
 def copilot_only(root):
     """Claude sessions are off, GitHub shows its last good answer, and the agent has only failed."""
     red = [pull("Red build %d" % n, "repo%d" % n, n, checks="FAILURE") for n in range(1, 4)]
@@ -461,6 +499,7 @@ SCENARIOS = {
         quiet,
         roomy,
         busy,
+        crowded,
         copilot_only,
         sources_off,
         own_list,
