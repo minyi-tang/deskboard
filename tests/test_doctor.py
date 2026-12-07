@@ -290,7 +290,7 @@ def test_the_cli_runs_doctor(folders, support, monkeypatch, capsys):
     path = folders / "config.toml"
     path.write_text(
         '[sources.claude_sessions]\nprojects_dir = "%s"\n'
-        '[sources.copilot_sessions]\nenabled = false\n'
+        "[sources.copilot_sessions]\nenabled = false\n"
         "[sources.github]\nenabled = false\n" % (folders / "claude")
     )
     tools = FakeTools(missing=["pi"])

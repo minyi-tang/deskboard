@@ -232,9 +232,7 @@ def check_agent(settings, runner, which):
         out.append(result("Agent tools", FIX, "agent.tools is empty; name the tools it may use"))
     binary = which("pi", settings)
     if not binary:
-        out.append(
-            result("Pi", FIX, "pi was not found; run: %s (or set agent.bin)" % PI_INSTALL)
-        )
+        out.append(result("Pi", FIX, "pi was not found; run: %s (or set agent.bin)" % PI_INSTALL))
         return out
     code, _ = runner([binary, "--version"])
     if code != 0:
