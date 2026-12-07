@@ -124,6 +124,11 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .need { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 16px 0; border-top: 1px solid rgba(var(--edge),0.16); }
 .src { display: flex; align-items: center; gap: 5px; align-self: start; padding-top: 4px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-3); }
 .need .detail { font-size: 13px; line-height: 18px; color: var(--soft); margin-top: 3px; }
+/* Where the item last came up in a past session: one quiet line, never wrapped. In a row it takes the detail's second line,
+   so a row with two lines of detail does not grow. A line the panel has no room for is hidden (fitTouched). */
+.touched { font-size: 13px; line-height: 18px; color: var(--text-3); }
+.touched[hidden] { display: none; }
+.featured .touched { margin-top: 6px; }
 .more { margin-top: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 
 /* Agents */
@@ -232,7 +237,18 @@ const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); r
 const where = (s) => (s.tool || 'Agent') + (s.repo ? ' in ' + s.repo : '');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-function renderNeeds(items) {
+// "Last touched Tue in <session>, <repo>" from an item's lastTouched, or '' when there is nothing to say.
+function touchedLine(n, now) {
+  const t = n.lastTouched;
+  if (!t || typeof t.title !== 'string' || !t.title.trim() || typeof t.at !== 'number' || !isFinite(t.at)) return '';
+  const midnight = (ts) => new Date(ts * 1000).setHours(0, 0, 0, 0);
+  const ago = Math.round((midnight(now) - midnight(t.at)) / 86400000);
+  const day = ago <= 0 ? 'today' : ago === 1 ? 'yesterday'
+    : new Date(t.at * 1000).toLocaleDateString('en-US', ago < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+  return 'Last touched ' + day + ' in ' + t.title.trim() + (typeof t.repo === 'string' && t.repo.trim() ? ', ' + t.repo.trim() : '');
+}
+
+function renderNeeds(items, now) {
   const el = document.getElementById('needs');
   let html = '<div class="head"><h2>Needs you</h2><span class="sub">' + (items.length ? 'Most urgent first' : '') + '</span></div>';
   if (!items.length) {
@@ -241,17 +257,40 @@ function renderNeeds(items) {
   }
   const first = items[0];
   const name = SOURCE_NAMES[first.source] || 'Other';
+  // The lines hold session titles: they are set with textContent below, never as HTML.
+  const lines = [];
+  const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
-    + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div></div>'
+    + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + '</div>'
     + (target(first.url, first.session) ? '<div><button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button></div>' : '') + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
+    const last = touched(n);
     html += '<div class="need"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
-      + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail two-lines">' + esc(n.detail) + '</div></div>'
+      + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + '</div>'
       + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '<span></span>') + '</div>';
   }
   if (items.length > cap) html += '<div class="more">' + (items.length - cap) + ' more after these.</div>';
   el.innerHTML = html;
+  el.querySelectorAll('.touched').forEach((node, i) => { node.textContent = lines[i]; node.title = lines[i]; });
+  fitTouched();
+}
+// A last-touched line is extra: it must never push anything else out of the panel. When the panel is full,
+// lines are hidden from the bottom up, and only those whose room is really needed.
+function fitTouched() {
+  const el = document.getElementById('needs');
+  const lines = [...el.querySelectorAll('.touched')];
+  const show = (node, on) => {
+    node.hidden = !on;
+    const detail = node.previousElementSibling;
+    if (node.closest('.need')) { detail.classList.toggle('one-line', on); detail.classList.toggle('two-lines', !on); }
+  };
+  for (const node of lines) show(node, true);
+  for (let i = lines.length - 1; i >= 0 && el.scrollHeight > el.clientHeight + 1; i--) {
+    const before = el.scrollHeight;
+    show(lines[i], false);
+    if (el.scrollHeight >= before) show(lines[i], true);
+  }
 }
 
 // A lane with three or fewer sessions gets roomy cards; more than that collapses to compact rows.
@@ -440,7 +479,7 @@ function paint() {
   const left = state.leftOut ? ' ' + state.leftOut : '';
   document.getElementById('synced').textContent = (stale ? 'Last synced at ' : 'Synced at ') + clock(state.generatedAt) + '.' + left;
   renderWarnings(state.warnings);
-  renderNeeds(state.needsYou || []);
+  renderNeeds(state.needsYou || [], now);
   renderAgents(state.agents, now);
   renderToday(state.today, state.triage, state.todos, now);
   renderCanWait(state.canWait);
@@ -498,7 +537,7 @@ function report() {
 function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
 // With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
 function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
-addEventListener('resize', () => { fit(); size(); fitTodos(); });
+addEventListener('resize', () => { fit(); size(); fitTodos(); fitTouched(); });
 fit(); size();
 setInterval(paint, 30000);
 

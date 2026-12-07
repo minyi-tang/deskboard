@@ -74,6 +74,7 @@ DEFAULTS = {
         "window_days": 30.0,
         "limit": 8,
         "index": True,
+        "last_touched": True,
     },
 }
 

@@ -248,8 +248,11 @@ If nothing arrives, look at `"notifications"` in `~/Library/Application Support/
 | `window_days` | `30` | How far back session search looks |
 | `limit` | `8` | Most sessions returned |
 | `index` | `true` | Keep a search index of session text, so a long `window_days` stays fast |
+| `last_touched` | `true` | Under a Needs you item, name the past session it last came up in |
 
 With `index = true`, the first search reads every log inside the window and later searches read only the logs that changed. The index is one file, `recall-index.sqlite3`, in the support folder (`~/Library/Application Support/Deskboard/`). It holds the text of your prompts and Claude's answers from the logs inside the window, nothing older and no tool output, and only your user account can read it. It is a cache: delete it whenever you like and the next search builds it again. With `index = false`, every search reads the log files directly, gives the same results, and removes the index file if there is one.
+
+With `last_touched = true`, an item in Needs you gets one more line when a past Claude session inside `window_days` was clearly about the same thing: "Last touched Tue in <session title>, <repository>". An item with no clear match gets no line. This uses the index and no model, so it needs `index = true` and the Claude sessions source; the first refresh after it is switched on builds the index. The answers are kept for ten minutes in `last-touched.json` in the support folder, which only your user account can read; `last_touched = false` deletes that file.
 
 Raising `window_days` to a year works; expect the first search after that to take a while, because it reads a year of logs once.
 

@@ -212,13 +212,52 @@ def candidates(conn, terms, files):
     return out
 
 
-def sessions(files, terms, read, path=None):
-    """The logs among ``files`` that may match ``terms``, or None to search without the index.
+def passages_with(conn, terms, need):
+    """(path, title, passages) of each log with a passage that holds ``need`` or more of ``terms``.
+
+    Only those passages are returned. This is the narrowing step for "last
+    touched" (deskboard.last_touched), which judges them itself. None when a
+    term cannot be looked up.
+    """
+    counts = {}
+    for term in terms:
+        if any(c in term for c in "*?["):
+            return None
+        # Row ids only: a common word is in many passages, and their text is not needed yet.
+        for (rowid,) in conn.execute(
+            "SELECT rowid FROM passages WHERE low GLOB ?", ("*%s*" % term,)
+        ):
+            counts[rowid] = counts.get(rowid, 0) + 1
+    by_file = {}
+    for rowid in sorted(r for r, n in counts.items() if n >= need):
+        by_file.setdefault(rowid >> SHIFT, []).append(rowid)
+    out = []
+    for file_id, rowids in by_file.items():
+        passages = []
+        # In pieces, to stay under SQLite's limit on the number of parameters.
+        for i in range(0, len(rowids), 500):
+            piece = rowids[i : i + 500]
+            passages.extend(
+                conn.execute(
+                    "SELECT ts, speaker, cwd, text FROM passages WHERE rowid IN (%s) ORDER BY rowid"
+                    % ",".join("?" * len(piece)),
+                    piece,
+                ).fetchall()
+            )
+        path, title = conn.execute(
+            "SELECT path, title FROM files WHERE id = ?", (file_id,)
+        ).fetchone()
+        out.append((path, title, passages))
+    return out
+
+
+def ask(files, read, question, path=None):
+    """``question(conn)`` answered from an index brought in line with ``files``, or None.
 
     ``read(path, start)`` returns (title, passages, end) for the log from byte
     ``start`` on, or None; see deskboard.recall.read_log. None comes back when
     SQLite has no FTS5, when another process is writing the index, or when the
-    support folder cannot be written.
+    support folder cannot be written: the caller then does without the index.
     """
     if not available():
         return None
@@ -229,7 +268,7 @@ def sessions(files, terms, read, path=None):
         try:
             conn = connect(path)
             sync(conn, files, read)
-            return candidates(conn, terms, files)
+            return question(conn)
         except sqlite3.Error as exc:
             if getattr(exc, "sqlite_errorcode", None) in (
                 sqlite3.SQLITE_BUSY,
@@ -243,3 +282,8 @@ def sessions(files, terms, read, path=None):
                 conn.close()
         forget(path)
     return None
+
+
+def sessions(files, terms, read, path=None):
+    """The logs among ``files`` that may match ``terms``, or None to search without the index."""
+    return ask(files, read, lambda conn: candidates(conn, terms, files), path)

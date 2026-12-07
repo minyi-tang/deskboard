@@ -74,7 +74,16 @@ def test_every_needs_you_item_has_the_same_fields():
     needs = board.build_needs_you(agents, gh, triage, NOW)
     assert len(needs) == 3
     for n in needs:
-        assert set(n) == {"source", "blocking", "title", "detail", "action", "url", "session"}
+        assert set(n) == {
+            "source",
+            "blocking",
+            "title",
+            "detail",
+            "action",
+            "url",
+            "session",
+            "lastTouched",
+        }
 
 
 def test_a_blocked_session_is_named_by_its_tool():

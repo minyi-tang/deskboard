@@ -9,7 +9,7 @@ change with it.
 import hashlib
 import time
 
-from deskboard import paths
+from deskboard import last_touched, paths
 from deskboard.sources import claude_sessions, copilot_sessions, github, todo
 from deskboard.sources import triage as triage_source
 from deskboard.text import clip, count_word, https, minutes
@@ -56,6 +56,9 @@ def agent_items(agents, now):
                 "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
                 "session": session,
+                # What to look for in past sessions: the session's subject, and
+                # its id, so that it is not found as its own background.
+                "about": (str(s["title"]), s["id"] if isinstance(s.get("id"), str) else None),
             }
         )
     return items
@@ -103,12 +106,13 @@ def triage_items(triage):
                     "action": entry.get("action") if url else None,
                     "url": url,
                     "session": None,
+                    "about": (clip(entry["title"], 90), None),
                 }
             )
     return items
 
 
-def github_item(title, detail, action, url):
+def github_item(title, detail, action, url, subject=None):
     return {
         "source": "github",
         "blocking": False,
@@ -117,6 +121,7 @@ def github_item(title, detail, action, url):
         "action": action,
         "url": url,
         "session": None,
+        "about": (subject, None) if subject else None,
     }
 
 
@@ -126,11 +131,13 @@ def github_items(gh, group_failing_above):
     items = []
     for pr in gh.get("reviewRequested") or []:
         detail = "Your review was requested in %s." % pr["repo"]
-        items.append(github_item("Review: " + pr["title"], detail, "Review", pr["url"]))
+        items.append(
+            github_item("Review: " + pr["title"], detail, "Review", pr["url"], pr["title"])
+        )
     for pr in gh.get("changesRequested") or []:
         detail = "A reviewer asked for changes in %s." % pr["repo"]
         title = "Changes requested: " + pr["title"]
-        items.append(github_item(title, detail, "Open", pr["url"]))
+        items.append(github_item(title, detail, "Open", pr["url"], pr["title"]))
     failing = [p for p in gh.get("failing") or [] if not p.get("draft")]
     if len(failing) > group_failing_above:
         # Many red PRs are one problem to look at, not many; the GitHub panel lists them.
@@ -142,13 +149,29 @@ def github_items(gh, group_failing_above):
         for pr in failing:
             detail = "Your pull request in %s has failing checks." % pr["repo"]
             title = "Checks are failing: " + pr["title"]
-            items.append(github_item(title, detail, "Open", pr["url"]))
+            items.append(github_item(title, detail, "Open", pr["url"], pr["title"]))
     return items
 
 
-def build_needs_you(agents, gh, triage, now, group_failing_above=2):
-    """One queue across every source: blocked agents, then triage, then GitHub."""
+def ranked(agents, gh, triage, now, group_failing_above):
     return agent_items(agents, now) + triage_items(triage) + github_items(gh, group_failing_above)
+
+
+def subjects(agents, gh, triage, now, group_failing_above=2):
+    """What each item in the queue is about, for deskboard.last_touched: (text, own session id)."""
+    items = ranked(agents, gh, triage, now, group_failing_above)
+    return [n["about"] for n in items if n["about"]]
+
+
+def build_needs_you(agents, gh, triage, now, group_failing_above=2, touched=None):
+    """One queue across every source: blocked agents, then triage, then GitHub.
+
+    ``touched`` maps a subject to the past session it last came up in.
+    """
+    items = ranked(agents, gh, triage, now, group_failing_above)
+    for n in items:
+        n["lastTouched"] = (touched or {}).get(n.pop("about"))
+    return items
 
 
 def headline(needs, agents):
@@ -180,10 +203,12 @@ def visible_panels(config):
     return panels
 
 
-def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None, todos=None):
+def assemble(
+    agents, gh, triage, now, config, warnings=(), triage_status=None, todos=None, touched=None
+):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
-        agents, gh, triage, now, config["sources"]["github"]["group_failing_above"]
+        agents, gh, triage, now, config["sources"]["github"]["group_failing_above"], touched
     )
     triage = triage or {}
     repos = {s["repo"] for lane in agents.values() for s in lane if s.get("repo")}
@@ -253,4 +278,7 @@ def build_state(config, warnings=(), now=None):
     # With the agent off nothing reads mail, so there is no age or failure to report.
     status = triage_source.status(last, support) if config["agent"]["enabled"] else None
     todos = todo.collect(now, sources["todo"], support)
-    return assemble(agents, gh, triage, now, config, warnings, status, todos)
+    # Where each item last came up in a past session: a cached search, no model.
+    about = subjects(agents, gh, triage, now, sources["github"]["group_failing_above"])
+    touched = last_touched.lookup(about, now, config, support)
+    return assemble(agents, gh, triage, now, config, warnings, status, todos, touched)
