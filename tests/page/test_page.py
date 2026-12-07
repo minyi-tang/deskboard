@@ -2,8 +2,8 @@
 
 These tests say what the page must do, not what it looks like: every panel it
 is given is drawn with something in it, text from outside is shown as text,
-links go only where the state said, and nothing throws. Wording, order and
-layout are free to change.
+links go only where the state said, and nothing throws. Wording and layout are
+free to change; where board.panels places a panel is not.
 """
 
 import datetime
@@ -15,6 +15,7 @@ import pytest
 from deskboard import board, config
 from tests.conftest import NOW
 from tests.page import states
+from tests.page.conftest import PANEL_IDS
 
 SCENARIOS = sorted(states.SCENARIOS)
 LANES = ("waiting", "running", "done")
@@ -216,6 +217,59 @@ def test_any_choice_of_panels_leaves_no_empty_box(built, page_board):
             page_board.render(state)
             seen = assert_drawn(page_board, state, before)
             assert [n for n in config.PANELS if seen["panels"][n]["shown"]] == list(chosen)
+
+
+PLACED = """(ids) => {
+  const boxes = {};
+  for (const name in ids) {
+    const el = document.getElementById(ids[name]);
+    if (el.hidden || !el.getClientRects().length) continue;
+    const r = el.getBoundingClientRect();
+    boxes[name] = [r.left, r.top, r.right, r.bottom];
+  }
+  const theme = document.documentElement.getAttribute('data-theme') || 'slate';
+  return { boxes: boxes, theme: theme, width: innerWidth, height: innerHeight };
+}"""
+SMALL = ("today", "can_wait", "github")
+
+
+def test_the_order_of_panels_places_them_and_none_leaves_the_window(built, page_board):
+    """board.panels in any order: the documented placement, inside the window, no overlap."""
+    before = page_board.look()
+    for n, order in enumerate(itertools.permutations(config.PANELS)):
+        theme = config.THEMES[n % len(config.THEMES)]
+        cfg, warnings = config.from_dict({"board": {"panels": list(order), "theme": theme}})
+        assert warnings == []
+        chosen = dict(built["busy"]["board"], panels=cfg["board"]["panels"], theme=theme)
+        state = dict(built["busy"], board=chosen)
+        page_board.render(state)
+        assert_drawn(page_board, state, before)
+        placed = page_board.page.evaluate(PLACED, PANEL_IDS)
+        boxes = placed["boxes"]
+        assert placed["theme"] == theme
+        assert set(boxes) == set(order)
+        for name, (left, top, right, bottom) in boxes.items():
+            assert left >= 0 and top >= 0, (order, name)
+            assert right <= placed["width"] + 1 and bottom <= placed["height"] + 1, (order, name)
+            assert right - left > 200 and bottom - top > 150, (order, name)
+        for a, b in itertools.combinations(order, 2):
+            (al, at, ar, ab), (bl, bt, br, bb) = boxes[a], boxes[b]
+            apart = ar <= bl + 1 or br <= al + 1 or ab <= bt + 1 or bb <= at + 1
+            assert apart, (order, a, b)
+        needs_first = order[0] == "needs_you"
+        assert (boxes["needs_you"][0] < boxes["agents"][0]) == needs_first, order
+        agents_first = all(order.index("agents") < order.index(name) for name in SMALL)
+        assert (boxes["agents"][1] < boxes["today"][1]) == agents_first, order
+        row = sorted(SMALL, key=lambda name: boxes[name][0])
+        assert row == [name for name in order if name in SMALL], order
+
+
+def test_a_theme_the_page_does_not_know_draws_the_default(built, page_board):
+    page_board.render(dict(built["roomy"], board=dict(built["roomy"]["board"], theme="graphite")))
+    assert page_board.page.evaluate(PLACED, PANEL_IDS)["theme"] == "graphite"
+    for theme in ("neon", None, 7):
+        page_board.render(dict(built["roomy"], board=dict(built["roomy"]["board"], theme=theme)))
+        assert page_board.page.evaluate(PLACED, PANEL_IDS)["theme"] == "slate"
 
 
 def test_an_old_state_is_still_drawn_days_later(built, page_board):

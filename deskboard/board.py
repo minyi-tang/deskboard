@@ -142,7 +142,7 @@ def headline(needs, agents):
 
 
 def visible_panels(config):
-    """The panels to draw: the user's list minus those whose source is off."""
+    """The panels to draw, in the user's order, minus those whose source is off."""
     panels = list(config["board"]["panels"])
     if not agents_enabled(config) and "agents" in panels:
         panels.remove("agents")
@@ -183,6 +183,7 @@ def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None, t
         },
         "board": {
             "panels": visible_panels(config),
+            "theme": config["board"]["theme"],
             "accent": config["board"]["accent"],
             # Paths to the user's own font files; the shell loads them into the page.
             "fonts": {

@@ -1,3 +1,5 @@
+import re
+
 from deskboard import config
 
 
@@ -50,6 +52,40 @@ def test_panels_keep_order_drop_unknown_and_duplicates():
     cfg, warnings = config.from_dict({"board": {"panels": ["github", "nope", "today", "github"]}})
     assert cfg["board"]["panels"] == ["github", "today"]
     assert warnings == ["board.panels: no panel named nope"]
+
+
+def test_a_full_reorder_is_kept_as_written():
+    order = ["github", "can_wait", "today", "agents", "needs_you"]
+    cfg, warnings = config.from_dict({"board": {"panels": order}})
+    assert cfg["board"]["panels"] == order
+    assert warnings == []
+
+
+def test_every_theme_is_accepted_and_the_first_is_the_default():
+    assert config.DEFAULTS["board"]["theme"] == config.THEMES[0] == "slate"
+    for name in config.THEMES:
+        cfg, warnings = config.from_dict({"board": {"theme": name}})
+        assert cfg["board"]["theme"] == name
+        assert warnings == []
+
+
+def test_an_unknown_theme_falls_back_with_a_warning():
+    cfg, warnings = config.from_dict({"board": {"theme": "Neon"}})
+    assert cfg["board"]["theme"] == "slate"
+    assert warnings == ["board.theme: no theme named Neon; using slate"]
+    cfg, warnings = config.from_dict({"board": {"theme": 3}})
+    assert cfg["board"]["theme"] == "slate"
+    assert warnings == ["board.theme has the wrong type; using the default"]
+
+
+def test_the_page_draws_every_theme_the_config_accepts():
+    """A theme named in config.py needs its colours in web/index.html, and the reverse."""
+    with open("web/index.html", encoding="utf-8") as handle:
+        page = handle.read()
+    drawn = set(re.findall(r':root\[data-theme="([a-z]+)"\]', page))
+    assert drawn == set(config.THEMES[1:])
+    listed = re.search(r"const THEMES = \[([^\]]*)\]", page).group(1)
+    assert re.findall(r"'([a-z]+)'", listed) == config.THEMES
 
 
 def test_bad_accent_and_non_positive_windows_fall_back():

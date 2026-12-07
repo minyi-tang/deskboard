@@ -185,6 +185,7 @@ def test_assemble_fills_every_field_the_page_reads():
     assert state["sources"] == {"agents": True, "github": True, "triage": False}
     assert state["board"] == {
         "panels": config.PANELS,
+        "theme": "slate",
         "accent": "#D97757",
         "fonts": {"sans": None, "serif": None},
     }
@@ -237,6 +238,14 @@ def test_a_disabled_source_hides_its_panel():
     state = board.assemble(EMPTY, {"disabled": True}, None, NOW, cfg)
     assert state["board"]["panels"] == ["agents", "today"]
     assert state["sources"]["github"] is False
+
+
+def test_the_page_gets_the_panels_in_the_users_order_and_the_theme():
+    order = ["github", "today", "agents", "needs_you", "can_wait"]
+    cfg, _ = config.from_dict({"board": {"panels": order, "theme": "midnight"}})
+    state = board.assemble(EMPTY, {}, None, NOW, cfg)
+    assert state["board"]["panels"] == order
+    assert state["board"]["theme"] == "midnight"
 
 
 def test_the_agents_panel_stays_while_any_session_source_is_on():

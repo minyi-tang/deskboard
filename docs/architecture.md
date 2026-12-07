@@ -75,7 +75,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `leftOut` | string or null | What the agent chose not to show, in a few words |
 | `triage` | object or null | `{generatedAt, error}`: when the agent last read mail (epoch seconds, kept after the triage itself is too old to show, or null) and why its last run failed (one line, or null). Null while the agent is off |
 | `sources` | object | Which sources are connected: `agents` (any session source is on), `github`, `triage` |
-| `board` | object | `panels` to draw, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
+| `board` | object | `panels` to draw, in the order to place them, the `theme` name, the `accent` colour, and `fonts` (`sans`, `serif`: a local file path or null), from config |
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
 | `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
@@ -170,5 +170,7 @@ If the source needs judgment or an account the agent already has tools for (mail
 See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompts/`, runs through `pi.run`, and its output is validated in Python before anything else reads it.
 
 ## Testing
+
+The page's theme list (`THEMES` and the `data-theme` rules in `web/index.html`) mirrors `config.THEMES`; a test keeps them equal.
 
 `pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
