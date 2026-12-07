@@ -49,6 +49,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `github.json` | GitHub source | Cache of the last good answer |
 | `triage.json` | agent | The last triage, ignored once older than `agent.triage_ttl_hours` |
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run |
+| `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -83,13 +84,14 @@ Ranking in `needsYou`: sessions blocked on the user first, because an agent is i
 | What the log shows | Status |
 |---|---|
 | A pending `AskUserQuestion` or `ExitPlanMode` call | Waiting on you |
+| A pending tool call the permission hook recorded a prompt for | Waiting on you |
 | Any other pending tool call, newer than `stale_running_hours` | Running |
 | A finished turn whose wrap-up says it is blocked and asks something | Waiting on you |
 | Any other finished turn, newer than `done_window_hours` | Ready to review |
 | No pending call, no finished turn, output in the last 10 minutes | Running |
 | Anything else | Not shown |
 
-A session waiting on a permission prompt looks the same in the log as one running a long command. It shows as Running with "no output for N min" (see ROADMAP.md, milestone 1).
+A session waiting on a permission prompt looks the same in the log as one running a long command: the log gets the call when it is made and the decision only with the result, and nothing in between. So the prompt is recorded as it happens, by an opt-in Claude Code `PermissionRequest` hook (`deskboard/permission_hook.py`, installed with `python3 -m deskboard hook install`). The hook writes the session and the tool's name, never the tool's input, to `permission-prompts/<session>.json`. The source believes that file only while a call of that tool, made before the prompt, is still pending; once the prompt is answered the call gets its result and the session leaves the lane. Without the hook, such a session shows as Running with "no output for N min".
 
 ## Safety rules
 

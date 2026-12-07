@@ -6,6 +6,9 @@
     brief <subject>    ask the agent for the background on one thing
     config             print the settings in effect, and any warnings
     login-item <on|off|status>   open the app when you log in (off by default)
+    hook install       add the Claude Code hook that records permission prompts
+    hook remove        take that hook out again
+    hook status        say whether it is installed
 
 The Mac shell runs ``collect`` every few seconds and ``triage`` on a timer.
 """
@@ -16,7 +19,7 @@ import json
 import sys
 import time
 
-from deskboard import __version__, board, config, login_item, paths, recall
+from deskboard import __version__, board, config, login_item, paths, permission_hook, recall
 from deskboard.agent import brief, pi, triage
 
 
@@ -47,7 +50,33 @@ def parser():
         default="",
         help="the Deskboard.app to open; default: the app this command runs from",
     )
+    h = sub.add_parser("hook", help="install or remove the permission prompt hook")
+    # "record" is what the installed hook runs; Claude Code calls it, not people.
+    h.add_argument("action", choices=("install", "remove", "status", "record"))
     return p
+
+
+def run_hook(action):
+    support = paths.support_dir()
+    if action == "record":
+        return permission_hook.run_record(sys.stdin, support)
+    path = permission_hook.settings_path()
+    try:
+        if action == "install":
+            permission_hook.install(path)
+            print("Added a PermissionRequest hook to %s." % path)
+            print("Sessions started from now on record their permission prompts.")
+            print("Undo with: python3 -m deskboard hook remove")
+        elif action == "remove":
+            found = permission_hook.remove(path, support)
+            print("Removed the hook from %s." % path if found else "The hook is not installed.")
+        else:
+            state = "installed" if permission_hook.installed(path) else "not installed"
+            print("The permission prompt hook is %s (%s)." % (state, path))
+    except (permission_hook.HookError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
 
 
 def print_recall(results):
@@ -87,6 +116,8 @@ def main(argv=None):
     if args.command == "login-item":
         # Before the config is read: the login item does not depend on any setting.
         return run_login_item(args.action, args.app)
+    if args.command == "hook":
+        return run_hook(args.action)
     settings, warnings = config.load(args.config)
     if args.command == "collect":
         json.dump(board.build_state(settings, warnings), sys.stdout)

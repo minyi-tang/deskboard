@@ -1,12 +1,13 @@
+import json
 import os
 
 from deskboard.sources import claude_sessions as cs
 from tests.conftest import NOW, assistant, tool_result, user, write_log
 
 
-def one(projects, settings, lines, **kw):
+def one(projects, settings, lines, support=None, **kw):
     path = write_log(projects, "s1", lines, **kw)
-    return cs.parse_session(path, NOW, settings["sources"]["claude_sessions"])
+    return cs.parse_session(path, NOW, settings["sources"]["claude_sessions"], support)
 
 
 def test_repo_of_handles_worktrees_and_scratch():
@@ -300,3 +301,93 @@ def test_only_a_well_formed_session_id_can_be_opened(projects, settings):
     other = cs.parse_session(write_log(projects, "notes; open -a x", lines), NOW, sessions)
     assert (named["id"], named["session"]) == (good, good)
     assert (other["id"], other["session"]) == ("notes; open -a x", None)
+
+
+# Permission prompts: the opt-in hook leaves a marker file per session.
+
+
+def write_prompt(support, at, tool="Bash", name="s1"):
+    folder = os.path.join(support, cs.PROMPTS_DIR)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name + ".json"), "w") as f:
+        json.dump({"at": at, "tool": tool}, f)
+
+
+PENDING_BASH = [
+    user(NOW - 900, "clean the build folder", cwd="/Users/me/code/app"),
+    assistant(NOW - 600, tools=[("t1", "Bash", {"command": "make clean"})], stop="tool_use"),
+]
+
+
+def test_marker_for_a_pending_call_means_waiting_on_permission(projects, settings, support):
+    write_prompt(support, NOW - 599)
+    s = one(projects, settings, PENDING_BASH, support=support)
+    assert s["status"] == "waiting"
+    assert s["ask"] == "Wants permission to use Bash"
+    assert s["since"] == NOW - 599
+    assert "quietFor" not in s
+
+
+def test_missing_marker_leaves_a_pending_call_running(projects, settings, support):
+    s = one(projects, settings, PENDING_BASH, support=support)
+    assert (s["status"], s["quietFor"]) == ("running", 600)
+    # No support folder at all is the same as no hook.
+    assert one(projects, settings, PENDING_BASH)["status"] == "running"
+
+
+def test_answered_prompt_leaves_the_waiting_lane(projects, settings, support):
+    write_prompt(support, NOW - 599)
+    allowed = PENDING_BASH + [tool_result(NOW - 300, "t1"), assistant(NOW - 60, "cleaning up")]
+    assert one(projects, settings, allowed, support=support)["status"] == "running"
+    done = allowed + [assistant(NOW - 30, "Done.", stop="end_turn")]
+    assert one(projects, settings, done, support=support)["status"] == "done"
+
+
+def test_stale_marker_does_not_claim_a_later_call(projects, settings, support):
+    # The prompt was answered with "always allow"; the next call just runs.
+    write_prompt(support, NOW - 599)
+    later = PENDING_BASH + [
+        tool_result(NOW - 500, "t1"),
+        assistant(NOW - 400, tools=[("t2", "Bash", {"command": "make"})], stop="tool_use"),
+    ]
+    assert one(projects, settings, later, support=support)["status"] == "running"
+
+
+def test_marker_for_another_tool_or_session_is_ignored(projects, settings, support):
+    write_prompt(support, NOW - 599, tool="Write")
+    write_prompt(support, NOW - 599, name="s2")
+    assert one(projects, settings, PENDING_BASH, support=support)["status"] == "running"
+
+
+def test_new_prompt_from_the_user_clears_the_permission_wait(projects, settings, support):
+    write_prompt(support, NOW - 599)
+    lines = PENDING_BASH + [user(NOW - 100, "never mind, stop")]
+    assert one(projects, settings, lines, support=support)["status"] == "running"
+
+
+def test_permission_wait_expires_with_the_waiting_window(projects, settings, support):
+    write_prompt(support, NOW - 30 * 3600)
+    lines = [
+        user(NOW - 31 * 3600, "go"),
+        assistant(NOW - 30 * 3600 - 1, tools=[("t1", "Bash", {})], stop="tool_use"),
+    ]
+    assert one(projects, settings, lines, support=support) is None
+
+
+def test_unreadable_marker_is_ignored(projects, settings, support):
+    folder = os.path.join(support, cs.PROMPTS_DIR)
+    os.makedirs(folder)
+    bad = ("not json", "[]", '{"at": "soon", "tool": "Bash"}', '{"at": true, "tool": "Bash"}')
+    for text in bad:
+        with open(os.path.join(folder, "s1.json"), "w") as f:
+            f.write(text)
+        assert one(projects, settings, PENDING_BASH, support=support)["status"] == "running"
+    assert cs.read_prompt(support, "../config") is None
+
+
+def test_collect_puts_a_permission_wait_in_the_waiting_lane(projects, settings, support):
+    write_log(projects, "s1", PENDING_BASH)
+    write_prompt(support, NOW - 599)
+    lanes = cs.collect(NOW, settings["sources"]["claude_sessions"], support)
+    assert [s["ask"] for s in lanes["waiting"]] == ["Wants permission to use Bash"]
+    assert lanes["running"] == []

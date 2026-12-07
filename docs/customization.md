@@ -58,6 +58,26 @@ done_window_hours = 24
 | `quiet_after_seconds` | `180` | Flag a running session with no output for this long |
 | `ignore_repos` | `[]` | Repository names whose sessions never show |
 
+#### Permission prompts
+
+A session stopped at a permission prompt ("Allow this command?") cannot be told from a running one by its log, so by default it shows as Running. To have it show under Waiting on you, with the tool it wants to use, add Deskboard's hook to Claude Code:
+
+```bash
+python3 -m deskboard hook install
+```
+
+This adds one `PermissionRequest` entry to `~/.claude/settings.json` (or to `settings.json` in `CLAUDE_CONFIG_DIR`) and changes nothing else in it. Deskboard never does this on its own. The hook records the session and the tool's name in the support folder, not the command or its arguments, and never answers the prompt. Sessions started after installing pick it up. The entry names where Deskboard is, so run the command again if you move it.
+
+```bash
+python3 -m deskboard hook status
+```
+
+```bash
+python3 -m deskboard hook remove
+```
+
+`hook remove` takes the entry out and deletes what the hook recorded.
+
 ### `[sources.github]`
 
 | Setting | Default | Meaning |
