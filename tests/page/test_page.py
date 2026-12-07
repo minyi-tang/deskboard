@@ -16,10 +16,11 @@ import pytest
 from deskboard import board, config
 from tests.conftest import NOW
 from tests.page import states
-from tests.page.conftest import PANEL_IDS
+from tests.page.conftest import PAGE, PANEL_IDS
 
 SCENARIOS = sorted(states.SCENARIOS)
 LANES = ("waiting", "running", "done")
+CLICK_ASIDE = "() => document.querySelectorAll('.aside button').forEach((b) => b.click())"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CLICK_EVERYTHING = (
     "() => document.querySelectorAll('[data-url], [data-session]').forEach((el) => el.click())"
@@ -171,6 +172,9 @@ def test_the_page_holds_when_the_pipeline_lets_anything_through(name, link, buil
         assert set(seen["urls"]) <= {states.HOSTILE_LINK}
         assert page_board.messages("openSession") == []
         assert set(page_board.messages("open")) <= {states.HOSTILE_LINK}
+        # Every id and mark is a payload now, so nothing can be set aside.
+        page_board.page.evaluate(CLICK_ASIDE)
+        assert page_board.messages("snooze") == []
         if keep_board:
             assert_panels_are_drawn(seen, state)
 
@@ -539,6 +543,190 @@ def test_fonts_from_the_shell_never_break_the_page(built, page_board):
     assert_drawn(page_board, built["roomy"], before)
     # A font that fails to load makes the page report again, never throw.
     assert page_board.messages("rendered")
+
+
+# Where the bar that sets an item aside is, against the text of its own item and the panel around it.
+BARS = """() => {
+  const box = (r) => [r.left, r.top, r.right, r.bottom];
+  const panel = document.getElementById('needs');
+  const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return [...r.getClientRects()].map(box); };
+  return {
+    panel: box(panel.getBoundingClientRect()),
+    window: [innerWidth, innerHeight],
+    cut: [...document.querySelectorAll('section:not([hidden])')].filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map((el) => el.id),
+    bars: [...panel.querySelectorAll('.aside')].map((bar) => ({
+      id: bar.dataset.id,
+      mark: bar.dataset.mark,
+      opacity: getComputedStyle(bar).opacity,
+      clickable: getComputedStyle(bar).pointerEvents !== 'none',
+      box: box(bar.getBoundingClientRect()),
+      buttons: [...bar.querySelectorAll('button')].map((b) => ({ how: b.dataset.how, text: b.textContent, box: box(b.getBoundingClientRect()) })),
+      text: [...bar.parentNode.querySelectorAll('.label, .title, .detail, .serif, .src')].flatMap(words)
+        .concat([...bar.parentNode.querySelectorAll('button')].filter((b) => !bar.contains(b)).map((b) => box(b.getBoundingClientRect()))),
+    })),
+  };
+}"""
+
+
+def apart(a, b):
+    return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+
+
+def inside(inner, outer):
+    return (
+        inner[0] >= outer[0]
+        and inner[1] >= outer[1]
+        and inner[2] <= outer[2]
+        and inner[3] <= outer[3]
+    )
+
+
+def drawn_needs(state):
+    """The items the Needs you panel has room for: the first and the four after it."""
+    return state["needsYou"][:5]
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_every_item_shown_can_be_set_aside_and_only_by_its_own_id(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    page = page_board.page
+    bars = page.evaluate(BARS)["bars"]
+    if "needs_you" not in state["board"]["panels"]:
+        return
+    assert [(b["id"], b["mark"]) for b in bars] == [
+        (n["id"], n["mark"]) for n in drawn_needs(state)
+    ]
+    for bar in bars:
+        assert [b["how"] for b in bar["buttons"]] == ["hour", "tomorrow", "dismiss"]
+        assert all(b["text"].strip() for b in bar["buttons"])
+    page.evaluate(CLICK_ASIDE)
+    sent = page_board.messages("snooze")
+    assert sent == [
+        {"id": n["id"], "mark": n["mark"], "how": how}
+        for n in drawn_needs(state)
+        for how in ("hour", "tomorrow", "dismiss")
+    ]
+    # Setting an item aside never opens it.
+    assert page_board.messages("open") == [] and page_board.messages("openSession") == []
+    assert page_board.messages("bringBack") == []
+
+
+@pytest.mark.parametrize("name", ["busy", "roomy", "touched", "some_set_aside"])
+def test_the_bar_shows_only_under_the_pointer_and_covers_nothing(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    page = page_board.page
+    before = page.evaluate(BARS)
+    assert before["bars"], "nothing to hover"
+    assert all(bar["opacity"] == "0" and not bar["clickable"] for bar in before["bars"])
+    for n, resting in enumerate(before["bars"]):
+        page.locator("#needs .featured, #needs .need").nth(n).hover()
+        page.wait_for_function(
+            "(n) => getComputedStyle(document.querySelectorAll('#needs .aside')[n]).opacity === '1'",
+            arg=n,
+        )
+        seen = page.evaluate(BARS)
+        for m, bar in enumerate(seen["bars"]):
+            assert bar["clickable"] == (m == n), (n, m)
+        bar = seen["bars"][n]
+        # Showing it moves nothing: it is where it was while hidden, and no panel grew.
+        assert bar["box"] == resting["box"]
+        assert seen["cut"] == before["cut"]
+        assert inside(bar["box"], seen["panel"]), (n, bar["box"], seen["panel"])
+        assert bar["box"][2] <= seen["window"][0] and bar["box"][3] <= seen["window"][1]
+        for button in bar["buttons"]:
+            assert inside(button["box"], bar["box"])
+            assert button["box"][2] - button["box"][0] > 20
+        for text in bar["text"]:
+            assert apart(bar["box"], text), (n, bar["box"], text)
+    # The keyboard reaches it too.
+    page.mouse.move(0, 0)
+    page.focus("#needs .aside button")
+    page.wait_for_function(
+        "() => getComputedStyle(document.querySelector('#needs .aside')).opacity === '1'"
+    )
+
+
+def test_a_click_on_the_bar_names_the_item_and_fades_it_until_the_board_answers(built, page_board):
+    state = built["roomy"]
+    page_board.render(state)
+    page = page_board.page
+    second = state["needsYou"][1]
+    page.locator("#needs .need").first.hover()
+    page.locator("#needs .need").first.locator(".aside button", has_text="Tomorrow").click()
+    assert page_board.messages("snooze") == [
+        {"id": second["id"], "mark": second["mark"], "how": "tomorrow"}
+    ]
+    faded = "() => [...document.querySelectorAll('#needs .going')].map((el) => el.querySelector('.aside').dataset.id)"
+    assert page.evaluate(faded) == [second["id"]]
+    # A collect that was already running still has the item: it stays faded, not back to normal.
+    page_board.render(state)
+    assert page.evaluate(faded) == [second["id"]]
+    # The next collect has dropped it, as the board does once the file is written.
+    after = dict(state, needsYou=[n for n in state["needsYou"] if n is not second], setAside=1)
+    page_board.render(after)
+    assert page.evaluate(faded) == []
+    assert second["title"] not in page_board.look()["panels"]["needs_you"]["text"]
+
+
+@pytest.mark.parametrize("name", ["some_set_aside", "all_set_aside"])
+def test_what_was_set_aside_is_counted_and_can_be_brought_back(name, built, page_board):
+    state = built[name]
+    assert state["setAside"] > 0
+    page_board.render(state)
+    seen = page_board.look()
+    assert seen["headline"] == state["headline"]
+    line = page_board.page.locator("#needs .back")
+    assert str(state["setAside"]) in line.inner_text()
+    box, panel = line.bounding_box(), page_board.page.locator("#needs").bounding_box()
+    assert box["x"] >= panel["x"] and box["x"] + box["width"] <= panel["x"] + panel["width"]
+    assert box["y"] + box["height"] <= panel["y"] + panel["height"]
+    assert page_board.page.evaluate(BARS)["cut"] == []
+    line.locator("button").click()
+    assert page_board.messages("bringBack") == [True]
+    assert page_board.messages("snooze") == []
+
+
+def test_nothing_set_aside_leaves_no_line_about_it(built, page_board):
+    page_board.render(built["roomy"])
+    assert page_board.page.locator("#needs [data-restore]").count() == 0
+    for junk in (None, -1, 2.5, "3", states.HOSTILE, [1], {}):
+        page_board.render(dict(built["roomy"], setAside=junk))
+        assert page_board.page.locator("#needs [data-restore]").count() == 0
+    assert_no_markup_got_through(page_board.look(), page_board.look())
+
+
+def test_an_item_whose_id_is_not_one_of_the_boards_cannot_be_set_aside(built, page_board):
+    state = built["roomy"]
+    bad = [states.HOSTILE, "A" * 16, "a" * 15, "a" * 17, "", None, 7, "a" * 16 + '" x="']
+    for junk in bad:
+        for field in ("id", "mark"):
+            items = [dict(n, **{field: junk}) for n in state["needsYou"]]
+            page_board.render(dict(state, needsYou=items))
+            assert page_board.page.locator(".aside").count() == 0, (field, junk)
+    # A bar that was tampered with after it was drawn sends nothing either.
+    page_board.render(state)
+    page_board.page.evaluate(
+        "() => { const bar = document.querySelector('.aside'); bar.dataset.id = 'nope';"
+        " bar.querySelector('button').click(); const b = document.querySelectorAll('.aside')[1];"
+        " b.querySelector('button').dataset.how = 'forever'; b.querySelector('button').click(); }"
+    )
+    assert page_board.messages("snooze") == []
+
+
+def test_without_the_shell_there_is_no_bar_and_no_way_back(built, browser):
+    # A plain browser showing state.json: nobody would act on the click, so nothing is offered.
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.route(re.compile(r"^https?://"), lambda route: route.abort())
+    page = context.new_page()
+    page.goto(PAGE.as_uri())
+    page.evaluate("(state) => window.render(state)", built["some_set_aside"])
+    assert page.locator("#needs .need").count() > 0
+    assert page.locator(".aside").count() == 0
+    assert page.locator("[data-restore]").count() == 0
+    assert "set aside" in page.locator("#needs .back").inner_text()
+    context.close()
 
 
 # The three tests below break the page on purpose, to prove a real break would be caught.

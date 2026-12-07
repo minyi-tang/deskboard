@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var triageTimer: Timer?
     private var pageLoaded = false
     private var collecting = false
+    private var collectAgain = false
     private var triaging = false
     private var noting = false
     private var lastNoteTry = Date.distantPast
@@ -144,6 +145,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.collecting = false
+                // Something changed while this collect ran, so its answer is already old.
+                if self.collectAgain {
+                    self.collectAgain = false
+                    self.refresh()
+                    return
+                }
                 // Only hand the page something that parses as a JSON object.
                 guard let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                       let json = String(data: data, encoding: .utf8) else {
@@ -381,6 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let id = body["openSession"] as? String { openSession(id) }
         if (body["dismissNote"] as? Bool) == true { endOfDayNote("dismiss") }
         if let id = body["brief"] as? String { brief(id) }
+        if let item = body["snooze"] as? [String: Any] { setAside(item) }
+        if body["bringBack"] as? Bool == true { snooze(["clear"]) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
@@ -444,6 +453,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                    let json = String(data: payload, encoding: .utf8) {
                     self.web.evaluateJavaScript("window.showBrief(\(json))", completionHandler: nil)
                 }
+            }
+        }
+    }
+
+    // "1 h", "Tomorrow" or "Dismiss" on a Needs you item. The page names the item by the id and mark the
+    // state gave it; both must be 16 lowercase hex digits and the choice one of three words, so nothing
+    // else can reach the command line. `python3 -m deskboard snooze` checks them again and writes the file.
+    private func setAside(_ item: [String: Any]) {
+        let hex = Set("0123456789abcdef")
+        guard let id = item["id"] as? String, let mark = item["mark"] as? String, let how = item["how"] as? String,
+              id.count == 16, mark.count == 16, id.allSatisfy(hex.contains), mark.allSatisfy(hex.contains),
+              ["hour", "tomorrow", "dismiss"].contains(how) else { return }
+        snooze([how, id, mark])
+    }
+
+    // Runs `python3 -m deskboard snooze ...`, then collects so the board shows the change at once.
+    private func snooze(_ arguments: [String]) {
+        let workDir = resources
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-m", "deskboard", "snooze"] + arguments
+            process.currentDirectoryURL = workDir
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { process.waitUntilExit() }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // A collect that started before the file changed would draw the item again.
+                if self.collecting { self.collectAgain = true } else { self.refresh() }
             }
         }
     }

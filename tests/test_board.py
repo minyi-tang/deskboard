@@ -1,4 +1,4 @@
-from deskboard import board, config
+from deskboard import board, config, snooze
 from deskboard.agent import brief
 from tests.conftest import NOW, assistant, event, user, write_copilot, write_log
 
@@ -85,7 +85,9 @@ def test_every_needs_you_item_has_the_same_fields():
             "session",
             "lastTouched",
             "id",
+            "mark",
         }
+        assert snooze.is_token(n["id"]) and snooze.is_token(n["mark"])
 
 
 def test_an_item_keeps_its_id_while_it_waits_and_no_two_items_share_one():
@@ -193,6 +195,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "generatedAt",
         "headline",
         "needsYou",
+        "setAside",
         "agents",
         "github",
         "today",

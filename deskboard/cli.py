@@ -16,6 +16,8 @@
     hook install       add the Claude Code hook that records permission prompts
     hook remove        take that hook out again
     hook status        say whether it is installed
+    snooze <hour|tomorrow|dismiss> <id> <mark>   set one Needs you item aside
+    snooze clear       bring everything set aside back
 
 The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
 ``note`` when a collect says one is due.
@@ -27,7 +29,17 @@ import json
 import sys
 import time
 
-from deskboard import __version__, board, config, doctor, login_item, paths, permission_hook, recall
+from deskboard import (
+    __version__,
+    board,
+    config,
+    doctor,
+    login_item,
+    paths,
+    permission_hook,
+    recall,
+    snooze,
+)
 from deskboard.agent import brief, mail_search, note, pi, triage
 from deskboard.sources import note as notes
 
@@ -77,7 +89,30 @@ def parser():
     h = sub.add_parser("hook", help="install or remove the permission prompt hook")
     # "record" is what the installed hook runs; Claude Code calls it, not people.
     h.add_argument("action", choices=("install", "remove", "status", "record"))
+    # What the board's "1 h", "Tomorrow" and "Dismiss" run, with the item's id and mark.
+    z = sub.add_parser("snooze", help="set a Needs you item aside, or bring them all back")
+    z.add_argument("action", choices=snooze.CHOICES + ("clear",))
+    z.add_argument("id", nargs="?", default="")
+    z.add_argument("mark", nargs="?", default="")
     return p
+
+
+def run_snooze(action, item_id, mark, now):
+    support = paths.support_dir()
+    try:
+        if action == "clear":
+            snooze.clear(support)
+            print("Everything set aside is back.")
+        else:
+            snooze.add(support, item_id, mark, action, now)
+            print("Set aside.")
+    except ValueError:
+        print("snooze needs the id and mark of an item, as `collect` prints them.", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
 
 
 def run_hook(action):
@@ -161,6 +196,8 @@ def main(argv=None):
         return run_login_item(args.action, args.app)
     if args.command == "hook":
         return run_hook(args.action)
+    if args.command == "snooze":
+        return run_snooze(args.action, args.id, args.mark, time.time())
     settings, warnings = config.load(args.config)
     if args.command == "collect":
         json.dump(board.build_state(settings, warnings), sys.stdout)
