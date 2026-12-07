@@ -11,6 +11,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 | `python3 -m deskboard triage` | Every `agent.triage_minutes` (30 by default), from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
 | `python3 -m deskboard brief <subject>` | On demand | Gives the background on one thing: what it is, what was decided before, what is open |
 | `python3 -m deskboard recall <words>` | On demand, and inside `brief` | Searches past Claude sessions. No model. |
+| `python3 -m deskboard doctor` | On demand | Checks Python, `gh`, Pi, its provider login and its MCP servers. No model. |
 
 `recall` is the memory the agent draws on. Most of what you have worked on is written down in session logs; `recall` finds the sessions that mention a set of words and returns the title, repository, date and the passage. `brief` runs `recall` first, then gives Pi those excerpts together with your read-only mail and calendar tools, and asks for a short answer with sources.
 
@@ -53,13 +54,50 @@ The agent is off until you turn it on. Steps 2 and 3 involve signing in, which o
    tools = "mcp__gmail__*,mcp__calendar__*"
    ```
 
-5. Try one run by hand:
+5. Check the setup (see [Checking the setup](#checking-the-setup)):
+
+   ```bash
+   python3 -m deskboard doctor
+   ```
+
+6. Try one run by hand:
 
    ```bash
    python3 -m deskboard triage
    ```
 
    If it fails, the reason is printed and saved in `triage-error.txt`, the board keeps its last good triage, and the Today panel shows "Mail could not be read" with the reason.
+
+## Checking the setup
+
+`python3 -m deskboard doctor` checks each part and prints one line for it: `ok`, or what is wrong and the command that fixes it.
+
+```
+ok    Python            3.13
+ok    Config            no warnings
+ok    Claude sessions   ~/.claude/projects
+ok    Copilot sessions  ~/.copilot/session-state
+ok    GitHub            gh is signed in
+ok    Pi                installed
+fix   Pi provider       no provider is signed in; run: pi auth login anthropic
+fix   MCP gmail         needs sign-in; run: pi mcp login gmail
+ok    MCP calendar      connected, 4 tools
+2 to fix.
+```
+
+| Check | What it reads | Fails when |
+|---|---|---|
+| Python | The version of the `python3` that runs the command | Older than 3.11 |
+| Config | The warnings from `config.toml` | Never: a warning is a `note` |
+| Claude sessions, Copilot sessions | Whether the session folder exists | Never: a missing folder is a `note` |
+| GitHub | The exit code of `gh auth status` | `gh` is missing or signed out |
+| Pi | `pi --version` | Pi is missing or does not start |
+| Pi provider | `pi auth check --model <agent.model> --json --no-refresh`, or `pi --offline --list-models` when `agent.model` is empty | No provider is signed in |
+| MCP `<server>` | `pi mcp list --json`, for each server `agent.tools` names (`mcp__<server>__...`) | The server is not in Pi, is disabled, needs sign-in, did not connect, or offers no tool that an entry of `agent.tools` matches |
+
+The four statuses are `ok`, `fix`, `note` and `off`. The exit code is 1 when any line says `fix`, which means a feature that is switched on is missing something, and 0 otherwise. A source with `enabled = false` is `off` and is not checked. While `agent.enabled` is false the Pi checks still run, so you can see what is left to do before turning it on, but what they find is a `note` and does not change the exit code.
+
+`doctor` reads status only. It does not sign in, refresh a login or change a file, and it prints nothing a tool printed: no account name, no token, no server error. The MCP check does connect to each server, so it can take a few seconds. Run it with the same `python3` the board uses, the first one on your `PATH`.
 
 ## Which MCP servers
 

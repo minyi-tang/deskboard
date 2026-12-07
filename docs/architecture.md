@@ -146,4 +146,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 ## Testing
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall, the setup checks of `doctor` and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
