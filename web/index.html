@@ -323,7 +323,7 @@ function renderToday(t, status, todos, now) {
   }
   // The note takes two lines; beside a current block that is the room of the third row. To-dos take a row's room too.
   html += '<div class="next">' + (t.next || []).slice(0, 3 - (error && t.now ? 1 : 0) - (todos.length ? 1 : 0)).map((n) => '<div><span class="dim">' + esc(n.time) + '</span><div><div class="one-line">' + esc(n.title) + '</div><div class="small dim one-line">' + esc((n.suggested ? 'Suggested' + (n.note ? ', ' : '') : '') + (n.note || '')) + '</div></div></div>').join('') + '</div>';
-  finish('');
+  finish(t.now || (t.next || []).length || todos.length || error ? '' : '<div class="empty">Nothing else is on your calendar today.</div>');
 }
 
 function renderCanWait(items) {

@@ -1,0 +1,400 @@
+"""State objects for the page tests, built the way the app builds them.
+
+Every state here comes out of ``board.build_state``: the session logs are
+written to a temporary folder and read by the real sources, the GitHub answer
+goes through ``github.summarize`` and its cache, the triage goes through the
+agent's ``clean``, and the to-dos are a ``todo.md``. Nothing is typed in by
+hand in the shape the page reads, so a state cannot drift from what the page
+is really given.
+"""
+
+import copy
+import json
+import os
+from unittest import mock
+
+from deskboard import board, config
+from deskboard.agent import triage as agent_triage
+from deskboard.sources import github
+from deskboard.sources.todo import TODO_FILE
+from deskboard.sources.triage import ERROR_FILE, TRIAGE_FILE
+from tests.conftest import NOW, assistant, event, iso, tool_result, user, write_copilot, write_log
+
+# Each payload carries class "pwned", so one selector finds any that became an element.
+# The first starts with a quote, not "<": sources drop a prompt that opens with a tag.
+HOSTILE = "'\"><img class=pwned src=x onerror=__pwned=1>"
+PAYLOADS = (
+    HOSTILE,
+    "</div><script class=pwned>__pwned=1</script>",
+    '" onmouseover="__pwned=1" class="pwned',
+    "<svg class=pwned onload=__pwned=1></svg>",
+)
+# A link that passes the https check and still tries to leave its attribute.
+HOSTILE_LINK = "https://example.test/?q=\"><img class=pwned src=x onerror=__pwned=1>'"
+SCRIPT_LINK = "javascript:__pwned=1"
+PR = "https://github.com/me/%s/pull/%d"
+
+
+def session_id(n):
+    return "%08x-0000-4000-8000-%012x" % (n, n)
+
+
+def claude(lane, n, title, repo="app", text="Which database should I use?", pr=None, age=300):
+    """A Claude session log that the source puts in ``lane``, last touched ``age`` seconds ago."""
+    at = NOW - age - n
+    lines = [{"type": "custom-title", "customTitle": title}]
+    if pr:
+        lines.append({"type": "pr-link", "prUrl": pr})
+    lines.append(user(at - 600, "start", cwd="/Users/me/code/" + repo))
+    if lane == "waiting":
+        ask = {"questions": [{"question": text}]}
+        lines.append(assistant(at, tools=[("q1", "AskUserQuestion", ask)], stop="tool_use"))
+    elif lane == "running":
+        steps = [
+            {"content": "Read the code", "status": "completed"},
+            {"content": text, "status": "in_progress"},
+            {"content": "Run the tests", "status": "pending"},
+        ]
+        plan = ("p1", "mcp__ccd_turn__update_plan", {"items": steps})
+        lines.append(assistant(at - 300, tools=[plan], stop="tool_use"))
+        lines.append(tool_result(at - 299, "p1"))
+        run = ("b1", "Bash", {"command": "make test"})
+        lines.append(assistant(at, tools=[run], stop="tool_use"))
+    else:
+        wrap = ("w1", "mcp__ccd_turn__wrap_up", {"recap": text})
+        lines.append(assistant(at - 60, tools=[wrap], stop="tool_use"))
+        lines.append(tool_result(at - 59, "w1"))
+        lines.append(assistant(at, "Done.", stop="end_turn"))
+    return session_id(n), lines
+
+
+def copilot(lane, n, title, repo="site", text="Which port should it listen on?", age=300):
+    """A Copilot session folder that the source puts in ``lane``. Its first prompt is its title."""
+    at = NOW - age - n
+    events = [
+        event(at - 600, "user.message", content=title),
+        event(at - 590, "assistant.turn_start", turnId="0"),
+    ]
+    if lane == "done":
+        events.append(event(at, "session.task_complete", summary=text, success=True))
+    else:
+        tool, args = ("ask_user", {"question": text}) if lane == "waiting" else ("bash", {})
+        call = event(at, "tool.execution_start", toolCallId="c1", toolName=tool, arguments=args)
+        events.append(call)
+    return "copilot-%d" % n, events, "repository: me/%s\n" % repo
+
+
+def pull(title, repo="app", n=1, draft=False, review=None, checks=None):
+    """A pull request or issue node, as GitHub's GraphQL search returns it."""
+    return {
+        "title": title,
+        "url": PR % (repo, n),
+        "isDraft": draft,
+        "createdAt": iso(NOW - 3 * 86400),
+        "updatedAt": iso(NOW - 3600),
+        "reviewDecision": review,
+        "repository": {"name": repo, "nameWithOwner": "me/" + repo},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]},
+    }
+
+
+def answer(mine=(), review=(), assigned=()):
+    """The ``data`` object of the GitHub source's one GraphQL call."""
+    return {
+        name: {"issueCount": len(nodes), "nodes": list(nodes)}
+        for name, nodes in (("mine", mine), ("review", review), ("assigned", assigned))
+    }
+
+
+def build(
+    root,
+    claude=(),
+    copilot=(),
+    gh=None,
+    gh_before=None,
+    triage=None,
+    failed=None,
+    todos=(),
+    overrides=None,
+):
+    """Run the real pipeline over made-up inputs, in the new folder ``root``.
+
+    ``gh`` is the GraphQL answer, or None for a ``gh`` that fails. ``gh_before``
+    is an answer fetched fifteen minutes earlier, so a failure now leaves stale
+    data. ``triage`` is the agent's raw answer, or None when it never ran.
+    ``failed`` is why its last run failed. ``todos`` are the open lines of the
+    user's todo.md.
+    """
+    projects, sessions, support = (
+        os.path.join(str(root), name) for name in ("projects", "copilot", "support")
+    )
+    for folder in (projects, sessions, support):
+        os.makedirs(folder)
+    for name, lines in claude:
+        write_log(projects, name, lines)
+    for name, events, workspace in copilot:
+        write_copilot(sessions, name, events, workspace)
+    if triage is not None:
+        cleaned = agent_triage.clean(triage, generated_at=iso(NOW - 600))
+        agent_triage.write_atomically(os.path.join(support, TRIAGE_FILE), cleaned)
+    if failed is not None:
+        with open(os.path.join(support, ERROR_FILE), "w") as f:
+            f.write("%s  PiError: %s\n" % (iso(NOW - 300), failed))
+    if todos:
+        with open(os.path.join(support, TODO_FILE), "w") as f:
+            f.write("# Mine\n\n- [x] Already done\n")
+            f.writelines("- [ ] %s\n" % line for line in todos)
+
+    settings = copy.deepcopy(overrides or {})
+    sources = settings.setdefault("sources", {})
+    sources.setdefault("claude_sessions", {})["projects_dir"] = projects
+    sources.setdefault("copilot_sessions", {})["sessions_dir"] = sessions
+    cfg, warnings = config.from_dict(settings)
+
+    def fetch(at):
+        if gh is None:
+            raise RuntimeError("gh: To get started with GitHub CLI, please run: gh auth login")
+        return github.summarize(gh, at)
+
+    real = github.collect
+    if gh_before is not None:
+        earlier = NOW - 900
+        real(earlier, cfg["sources"]["github"], support, lambda at: github.summarize(gh_before, at))
+
+    def collect(at, source_settings, folder):
+        # The real fetcher runs gh; tests never do.
+        return real(at, source_settings, folder, fetcher=fetch)
+
+    with mock.patch.object(github, "collect", collect):
+        with mock.patch.dict(os.environ, {"DESKBOARD_HOME": support}):
+            state = board.build_state(cfg, warnings, now=NOW)
+    # The shell hands the page JSON, so that is what the tests hand it too.
+    return json.loads(json.dumps(state))
+
+
+FULL_TRIAGE = {
+    "headline": "Two replies are due before your afternoon review.",
+    "needsYou": [
+        {
+            "source": "gmail",
+            "title": "Reply to Dana about the budget",
+            "detail": "She needs a number by noon.",
+            "url": "https://mail.example.test/1",
+            "action": "Reply",
+        },
+        {"source": "slack", "title": "Answer Lee in the design channel", "detail": "No link."},
+        {
+            "source": "calendar",
+            "title": "Accept or decline the planning invite",
+            "detail": "Starts at 15:00.",
+            "url": "https://calendar.example.test/2",
+        },
+    ],
+    "canWait": [
+        {"title": "Expense report", "when": "Friday", "url": "https://mail.example.test/3"},
+        {"title": "Read the planning notes", "when": "Next week"},
+    ],
+    "today": {
+        "now": {"title": "Focus block", "note": "Until 11:30", "progress": 0.4},
+        "next": [
+            {"time": "11:30", "title": "Stand-up", "note": "Room 2"},
+            {"time": "13:00", "title": "Lunch", "suggested": True},
+            {"time": "15:00", "title": "Planning", "note": "Bring numbers", "suggested": True},
+        ],
+    },
+    "leftOut": "Left out 12 newsletters.",
+}
+
+HOSTILE_TRIAGE = {
+    "headline": HOSTILE,
+    "needsYou": [
+        {
+            "source": "gmail",
+            "title": HOSTILE,
+            "detail": HOSTILE,
+            "url": HOSTILE_LINK,
+            "action": HOSTILE,
+        },
+        {"source": HOSTILE, "title": HOSTILE, "detail": HOSTILE, "url": SCRIPT_LINK},
+    ],
+    "canWait": [
+        {"title": HOSTILE, "when": HOSTILE, "url": HOSTILE_LINK},
+        {"title": HOSTILE, "when": HOSTILE, "url": SCRIPT_LINK},
+    ],
+    "today": {
+        "now": {"title": HOSTILE, "note": HOSTILE, "progress": 0.5},
+        "next": [{"time": HOSTILE, "title": HOSTILE, "note": HOSTILE, "suggested": True}],
+    },
+    "leftOut": HOSTILE,
+}
+# With this, state.triage is filled in: the agent is on, so the board says how its reading went.
+AGENT_ON = {"agent": {"enabled": True}}
+
+
+def first_run(root):
+    """Nothing is connected: no sessions, gh is not signed in, the agent never ran."""
+    return build(root)
+
+
+def quiet(root):
+    """Everything is connected and nothing is going on."""
+    triage = {"canWait": [], "today": {"next": []}}
+    return build(root, gh=answer(), triage=triage, overrides=AGENT_ON)
+
+
+def roomy(root):
+    """A few sessions per lane, so each is drawn as a card, and a full day."""
+    return build(
+        root,
+        claude=[
+            claude("waiting", 1, "Set up storage", pr=PR % ("app", 7)),
+            claude("running", 2, "Fix the login bug", text="Write the fix", age=30),
+            claude("done", 3, "Tidy the docs", text="The docs are tidy. Nothing is committed."),
+        ],
+        copilot=[copilot("running", 4, "Rename the module", age=1200)],
+        gh=answer(review=[pull("Add a cache", "api", 3)]),
+        triage=FULL_TRIAGE,
+        todos=["Call the bank", "Book the dentist"],
+        overrides=AGENT_ON,
+    )
+
+
+def busy(root):
+    """More of everything than fits, so lanes fall back to rows and lists are cut short."""
+    return build(
+        root,
+        claude=[claude("waiting", n, "Blocked job %d" % n, age=200 * n) for n in range(1, 4)]
+        + [claude("running", n, "Long job %d" % n, age=40 * n) for n in range(4, 8)]
+        + [claude("done", n, "Finished job %d" % n, pr=PR % ("app", n)) for n in range(8, 12)],
+        copilot=[copilot("waiting", n, "Stuck task %d" % n, age=90 * n) for n in range(12, 14)]
+        + [copilot("running", n, "Slow task %d" % n, age=20 * n) for n in range(14, 18)]
+        + [copilot("done", n, "Closed task %d" % n) for n in range(18, 21)],
+        gh=answer(
+            mine=[
+                pull("Speed up the import", "api", 1, checks="FAILURE"),
+                pull("Draft: new parser", "api", 2, draft=True, checks="ERROR"),
+                pull("Rework the cache", "app", 3, review="CHANGES_REQUESTED"),
+                pull("Fix a typo", "site", 4, review="APPROVED", checks="SUCCESS"),
+            ],
+            review=[pull("Add a retry", "api", 5), pull("Drop the old flag", "app", 6)],
+            assigned=[pull("Crash on empty input", "app", 7)],
+        ),
+        triage=FULL_TRIAGE,
+        failed="pi exited with 1: not logged in",
+        todos=["Errand number %d" % n for n in range(1, 21)],
+        overrides=dict(AGENT_ON, themes=1, board={"accent": "orange"}),
+    )
+
+
+def copilot_only(root):
+    """Claude sessions are off, GitHub shows its last good answer, and the agent has only failed."""
+    red = [pull("Red build %d" % n, "repo%d" % n, n, checks="FAILURE") for n in range(1, 4)]
+    return build(
+        root,
+        claude=[claude("waiting", 1, "Must not be shown")],
+        copilot=[
+            copilot("waiting", 2, "Pick a port"),
+            copilot("running", 3, "Port the tests", age=20),
+            copilot("done", 4, "Bump the version", text="Version bumped. Tag pushed."),
+        ],
+        gh_before=answer(mine=red),
+        failed="the mail server did not answer",
+        overrides=dict(AGENT_ON, sources={"claude_sessions": {"enabled": False}}),
+    )
+
+
+def sources_off(root):
+    """Every source that can be switched off is, which takes two panels and the to-dos away."""
+    names = ("github", "claude_sessions", "copilot_sessions", "todo")
+    sources = {name: {"enabled": False} for name in names}
+    triage = {"needsYou": FULL_TRIAGE["needsYou"][:1]}
+    return build(root, triage=triage, todos=["Must not be shown"], overrides={"sources": sources})
+
+
+def own_list(root):
+    """No calendar, only the user's own to-dos in Today."""
+    return build(root, gh=answer(), todos=["Water the plants", "Renew the passport", "Buy stamps"])
+
+
+def calendar_only(root):
+    """The triage has a current block and nothing else: no list of what can wait."""
+    today = {"now": {"title": "Deep work", "note": "No meetings today"}}
+    return build(root, gh=answer(), triage={"today": today})
+
+
+def hostile(root, per_lane):
+    """Markup in every string a session, GitHub, the agent or the config file can supply."""
+    lanes = ("waiting", "running", "done")
+    numbered = [(lane, 10 * i + n) for i, lane in enumerate(lanes) for n in range(1, per_lane + 1)]
+    node = pull(HOSTILE, HOSTILE)
+    return build(
+        root,
+        claude=[claude(lane, n, HOSTILE, HOSTILE, HOSTILE) for lane, n in numbered],
+        copilot=[copilot(lane, 100 + n, HOSTILE, HOSTILE, HOSTILE) for lane, n in numbered],
+        gh=answer(
+            mine=[
+                dict(node, reviewDecision="CHANGES_REQUESTED"),
+                dict(pull(HOSTILE, HOSTILE, checks="FAILURE"), url=HOSTILE_LINK),
+                dict(node, reviewDecision="APPROVED", url=SCRIPT_LINK),
+            ],
+            review=[dict(node, url=HOSTILE_LINK)],
+            assigned=[node],
+        ),
+        triage=HOSTILE_TRIAGE,
+        failed=HOSTILE,
+        todos=[HOSTILE] * per_lane,
+        overrides={
+            HOSTILE: 1,
+            "agent": {"enabled": True},
+            "board": {"accent": HOSTILE, "panels": config.PANELS + [HOSTILE]},
+        },
+    )
+
+
+def hostile_cards(root):
+    """Hostile strings with one session of each tool per lane, drawn as cards."""
+    return hostile(root, 1)
+
+
+def hostile_rows(root):
+    """Hostile strings with enough sessions per lane to be drawn as rows."""
+    return hostile(root, 3)
+
+
+SCENARIOS = {
+    scenario.__name__: scenario
+    for scenario in (
+        first_run,
+        quiet,
+        roomy,
+        busy,
+        copilot_only,
+        sources_off,
+        own_list,
+        calendar_only,
+        hostile_cards,
+        hostile_rows,
+    )
+}
+
+# Fields that are often null in a real state and that the page puts on the screen or in a link.
+POISON_WHEN_NULL = ("url", "session", "note", "action", "activity", "leftOut", "error")
+
+
+def poison(value, link, key=None, count=None):
+    """A copy of a state with every string replaced by a payload, and every ``url`` by ``link``.
+
+    The pipeline already removes some of this, such as a link that is not
+    https. The page has to hold on its own when the pipeline does not.
+    """
+    count = [0] if count is None else count
+    if isinstance(value, dict):
+        return {k: poison(v, link, k, count) for k, v in value.items()}
+    if isinstance(value, list):
+        return [poison(v, link, key, count) for v in value]
+    if isinstance(value, str) or (value is None and key in POISON_WHEN_NULL):
+        if key == "url":
+            return link
+        count[0] += 1
+        return PAYLOADS[count[0] % len(PAYLOADS)]
+    return value

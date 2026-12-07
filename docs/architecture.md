@@ -60,7 +60,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 
 ## The state object
 
-`board.assemble` builds it; `tests/test_board.py` pins its fields.
+`board.assemble` builds it; `tests/test_board.py` pins its fields, and `tests/page/` draws the page from it in a headless browser.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -171,4 +171,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 ## Testing
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the setup checks of `doctor` and the CLI. The page and the Swift shell have no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

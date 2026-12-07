@@ -1,0 +1,293 @@
+"""web/index.html, drawn in a headless browser from states the real pipeline built.
+
+These tests say what the page must do, not what it looks like: every panel it
+is given is drawn with something in it, text from outside is shown as text,
+links go only where the state said, and nothing throws. Wording, order and
+layout are free to change.
+"""
+
+import datetime
+import itertools
+import re
+
+import pytest
+
+from deskboard import board, config
+from tests.conftest import NOW
+from tests.page import states
+
+SCENARIOS = sorted(states.SCENARIOS)
+LANES = ("waiting", "running", "done")
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CLICK_EVERYTHING = (
+    "() => document.querySelectorAll('[data-url], [data-session]').forEach((el) => el.click())"
+)
+
+
+def flat(text):
+    return " ".join(str(text).split())
+
+
+def named(state, key):
+    """Every value the state holds under ``key``, at any depth."""
+    if isinstance(state, dict):
+        found = [v for k, v in state.items() if k == key and isinstance(v, str)]
+        return found + [x for v in state.values() for x in named(v, key)]
+    if isinstance(state, list):
+        return [x for v in state for x in named(v, key)]
+    return []
+
+
+def on_screen(seen):
+    """What a person could see or click. A hidden panel may keep what it last drew."""
+    panels = {name: panel for name, panel in seen["panels"].items() if panel["shown"]}
+    return dict(seen, panels=panels, urls=None, sessions=None)
+
+
+def assert_no_markup_got_through(seen, before):
+    assert seen["planted"] == []
+    assert seen["handlers"] == []
+    assert seen["scripts"] == before["scripts"]
+    assert seen["pwned"] == "undefined"
+
+
+def assert_links_are_safe(seen, state):
+    assert all(url.startswith("https://") for url in seen["urls"])
+    assert all(SESSION_ID.fullmatch(session) for session in seen["sessions"])
+    assert set(seen["urls"]) <= set(named(state, "url"))
+    assert set(seen["sessions"]) <= set(named(state, "session"))
+
+
+def assert_panels_are_drawn(seen, state):
+    wanted = state["board"]["panels"]
+    for name, panel in seen["panels"].items():
+        assert panel["shown"] == (name in wanted), name
+        if panel["shown"]:
+            assert panel["heading"], "%s has no heading" % name
+            assert panel["body"], "%s is empty under its heading" % name
+    assert seen["hollow"] == []
+    if "agents" in wanted:
+        lanes = seen["panels"]["agents"]["lanes"]
+        assert len(lanes) == len(LANES)
+        assert all(lanes), "a lane is empty under its heading"
+
+
+def assert_content_is_shown(seen, state):
+    """The first thing in every list the state holds is on the screen, in its own panel."""
+    wanted = state["board"]["panels"]
+    panels = seen["panels"]
+    assert seen["headline"] == flat(state["headline"])
+    if "needs_you" in wanted and state["needsYou"]:
+        assert flat(state["needsYou"][0]["title"]) in panels["needs_you"]["text"]
+    if "agents" in wanted:
+        for lane in LANES:
+            for session in state["agents"][lane][:1]:
+                assert flat(session["title"]) in panels["agents"]["text"], lane
+                assert session["tool"] in panels["agents"]["text"], lane
+    today = state["today"] or {}
+    if "today" in wanted:
+        for entry in [today.get("now")] + (today.get("next") or [])[:1]:
+            assert not entry or flat(entry["title"]) in panels["today"]["text"]
+        for todo in (state["todos"] or [])[:1]:
+            assert flat(todo) in panels["today"]["text"]
+        if (state["triage"] or {}).get("error"):
+            assert flat(state["triage"]["error"]) in panels["today"]["text"]
+    if "can_wait" in wanted and state["canWait"]:
+        assert flat(state["canWait"][0]["title"]) in panels["can_wait"]["text"]
+    gh = state["github"]
+    if "github" in wanted and gh.get("fetchedAt"):
+        titles = [flat(pr["title"]) for key in gh if isinstance(gh[key], list) for pr in gh[key]]
+        assert not titles or any(title in panels["github"]["text"] for title in titles)
+    assert seen["warnings"]["shown"] == bool(state["warnings"])
+    if state["warnings"]:
+        assert seen["warnings"]["lines"] == [flat(line) for line in state["warnings"]]
+
+
+def assert_drawn(page_board, state, before):
+    seen = page_board.look()
+    assert_panels_are_drawn(seen, state)
+    assert_content_is_shown(seen, state)
+    assert_no_markup_got_through(seen, before)
+    assert_links_are_safe(seen, state)
+    return seen
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_every_panel_the_state_asks_for_is_drawn_with_something_in_it(name, built, page_board):
+    before = page_board.look()
+    page_board.render(built[name])
+    assert_drawn(page_board, built[name], before)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_page_tells_the_shell_what_it_drew(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    told = page_board.messages("rendered")[-1]
+    assert told["headline"] == state["headline"]
+    assert told["needs"] == len(state["needsYou"])
+    assert told["agents"] == state["agents"]["total"]
+
+
+@pytest.mark.parametrize("name", ["hostile_cards", "hostile_rows"])
+def test_markup_in_a_title_is_shown_as_text(name, built, page_board):
+    before = page_board.look()
+    state = built[name]
+    page_board.render(state)
+    # An element that got through would need a moment to load and run.
+    page_board.page.wait_for_timeout(200)
+    seen = assert_drawn(page_board, state, before)
+    for panel, drawn in seen["panels"].items():
+        assert states.HOSTILE in drawn["text"], panel
+    assert states.HOSTILE in seen["synced"]
+    assert states.HOSTILE in seen["warnings"]["text"]
+    # The hostile https link is still a link, kept whole inside its attribute.
+    assert states.HOSTILE_LINK in seen["urls"]
+
+
+@pytest.mark.parametrize("link", [states.HOSTILE_LINK, states.SCRIPT_LINK], ids=["https", "script"])
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_page_holds_when_the_pipeline_lets_anything_through(name, link, built, page_board):
+    before = page_board.look()
+    poisoned = states.poison(built[name], link)
+    for keep_board in (True, False):
+        # With its own board settings every panel is on the screen; without, those are payloads too.
+        state = dict(poisoned, board=built[name]["board"]) if keep_board else poisoned
+        page_board.render(state)
+        page_board.page.evaluate(CLICK_EVERYTHING)
+        page_board.page.wait_for_timeout(100)
+        seen = page_board.look()
+        assert_no_markup_got_through(seen, before)
+        assert seen["sessions"] == []
+        assert set(seen["urls"]) <= {states.HOSTILE_LINK}
+        assert page_board.messages("openSession") == []
+        assert set(page_board.messages("open")) <= {states.HOSTILE_LINK}
+        if keep_board:
+            assert_panels_are_drawn(seen, state)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_a_click_only_opens_what_the_state_named(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    page_board.page.evaluate(CLICK_EVERYTHING)
+    seen = page_board.look()
+    opened, sessions = page_board.messages("open"), page_board.messages("openSession")
+    assert len(opened) + len(sessions) == len(seen["urls"]) + len(seen["sessions"])
+    assert set(opened) <= set(named(state, "url"))
+    assert set(sessions) <= set(named(state, "session"))
+    assert all(url.startswith("https://") for url in opened)
+
+
+def test_a_waiting_session_opens_the_session_and_the_keyboard_works_too(built, page_board):
+    state = built["roomy"]
+    waiting = state["agents"]["waiting"][0]
+    assert waiting["session"] and waiting["url"]
+    page_board.render(state)
+    page_board.page.click("#needs button")
+    assert page_board.messages("openSession") == [waiting["session"]]
+    assert page_board.messages("open") == []
+    page_board.page.focus("#canwait [data-url]")
+    page_board.page.keyboard.press("Enter")
+    assert page_board.messages("open") == [state["canWait"][0]["url"]]
+
+
+def test_a_new_state_leaves_nothing_of_the_old_one(built, open_board):
+    for first, second in (
+        ("busy", "first_run"),
+        ("hostile_rows", "sources_off"),
+        ("quiet", "busy"),
+    ):
+        fresh, reused = open_board(), open_board()
+        fresh.render(built[second])
+        reused.render(built[first])
+        reused.render(built[second])
+        assert on_screen(reused.look()) == on_screen(fresh.look()), (first, second)
+
+
+def test_any_choice_of_panels_leaves_no_empty_box(built, page_board):
+    before = page_board.look()
+    for count in range(len(config.PANELS) + 1):
+        for chosen in itertools.combinations(config.PANELS, count):
+            cfg, warnings = config.from_dict({"board": {"panels": list(chosen)}})
+            assert warnings == []
+            panels = board.visible_panels(cfg)
+            state = dict(built["roomy"], board=dict(built["roomy"]["board"], panels=panels))
+            page_board.render(state)
+            seen = assert_drawn(page_board, state, before)
+            assert [n for n in config.PANELS if seen["panels"][n]["shown"]] == list(chosen)
+
+
+def test_an_old_state_is_still_drawn_days_later(built, page_board):
+    before = page_board.look()
+    later = datetime.datetime.fromtimestamp(NOW + 3 * 86400, datetime.timezone.utc)
+    page_board.page.clock.set_fixed_time(later)
+    for name in ("busy", "first_run"):
+        page_board.render(built[name])
+        assert_drawn(page_board, built[name], before)
+
+
+def test_fonts_from_the_shell_never_break_the_page(built, page_board):
+    before = page_board.look()
+    page_board.render(built["roomy"])
+    for fonts in (
+        None,
+        {},
+        {"sans": states.HOSTILE, "serif": 7},
+        {"sans": "data:font/woff2;base64,AAAA", "serif": "data:text/html;base64,AAAA"},
+        {"sans": None, "serif": None},
+    ):
+        page_board.page.evaluate("(fonts) => window.setFonts(fonts)", fonts)
+    page_board.page.wait_for_timeout(200)
+    assert_drawn(page_board, built["roomy"], before)
+    # A font that fails to load makes the page report again, never throw.
+    assert page_board.messages("rendered")
+
+
+# The three tests below break the page on purpose, to prove a real break would be caught.
+
+
+def test_a_render_that_throws_fails_the_test(built, page_board):
+    from playwright.sync_api import Error
+
+    throws = "() => window.render(new Proxy({}, { get() { throw new Error('boom'); } }))"
+    with pytest.raises(Error, match="boom"):
+        page_board.page.evaluate(throws)
+    # Put a good state back: the page repaints on a timer and would throw again.
+    page_board.render(built["quiet"])
+
+
+def test_an_empty_panel_fails_the_test(built, page_board):
+    before = page_board.look()
+    state = built["roomy"]
+    page_board.render(state)
+    assert_drawn(page_board, state, before)
+    emptied = "(id) => { const el = document.getElementById(id); el.innerHTML = el.querySelector('.head, h2').outerHTML; }"
+    page_board.page.evaluate(emptied, "today")
+    with pytest.raises(AssertionError, match="today is empty"):
+        assert_drawn(page_board, state, before)
+    page_board.render(state)
+    page_board.page.evaluate("() => { document.querySelector('.lane').innerHTML = ''; }")
+    with pytest.raises(AssertionError, match="lane is empty"):
+        assert_drawn(page_board, state, before)
+
+
+def test_markup_that_gets_through_fails_the_test(built, page_board):
+    before = page_board.look()
+    page_board.render(built["quiet"])
+    unescaped = "(html) => { document.querySelector('#needs .title').innerHTML = 'x' + html; }"
+    for payload in states.PAYLOADS[:2] + states.PAYLOADS[3:]:
+        page_board.page.evaluate(unescaped, payload)
+        with pytest.raises(AssertionError):
+            assert_no_markup_got_through(page_board.look(), before)
+    # The payload that breaks out of an attribute, in an attribute.
+    in_attribute = "(html) => { document.querySelector('#needs .title').innerHTML = '<i title=\"' + html + '\"></i>'; }"
+    page_board.page.evaluate(in_attribute, states.PAYLOADS[2])
+    seen = page_board.look()
+    assert seen["planted"] and seen["handlers"]
+    # And the first one really runs.
+    page_board.page.evaluate(unescaped, states.HOSTILE)
+    page_board.page.wait_for_function("() => window.__pwned === 1")
+    assert page_board.look()["pwned"] == "number"
+    # The broken image logged an error, which is what this test wanted.
+    page_board.errors.clear()

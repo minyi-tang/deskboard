@@ -22,7 +22,7 @@ Python 3.11 or newer. The package itself has no dependencies; `dev` adds pytest 
 
 ## Checks
 
-Run both before you open a pull request. CI runs the same two and both must pass.
+Run both before you open a pull request. CI runs the same two and both must pass. A change to the page or the state object also needs the [page tests](#page-tests).
 
 ```bash
 .venv/bin/pre-commit run --all-files
@@ -36,15 +36,41 @@ Run both before you open a pull request. CI runs the same two and both must pass
 
 For a change to `app/` or `web/`, also build and look at the result: `./build.sh`, open the app, and say in the pull request what you looked at.
 
+### Page tests
+
+`tests/page/` draws `web/index.html` in a headless browser and checks what reached the DOM: every panel the state asks for has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. Run them for any change to `web/` or to the state object. They need Playwright and a browser, which plain `pytest` does not, so set them up once:
+
+```bash
+.venv/bin/pip install -e ".[page]"
+```
+
+```bash
+.venv/bin/playwright install webkit chromium
+```
+
+```bash
+.venv/bin/pytest tests/page
+```
+
+That runs in Chromium. WebKit is the engine the app draws with; CI runs both, and so can you:
+
+```bash
+DESKBOARD_PAGE_BROWSER=webkit .venv/bin/pytest tests/page
+```
+
+Without Playwright or the browser, the browser tests are skipped (plain `pytest` says so) and only the checks on the scenarios run. Set `DESKBOARD_PAGE_TESTS=1`, as CI does, to make a missing browser a failure instead.
+
+The states come from `tests/page/states.py`, which runs the real pipeline over made-up session logs, a made-up GitHub answer and a made-up triage, so they cannot drift from what the page is really given. A new panel, a new empty state or a new field the page shows gets a scenario there; `tests/page/test_states.py` lists the situations the scenarios must cover. Assert what the page must do, not its wording or layout.
+
 ## Code
 
-- **Tests come with the change.** New behaviour has a unit test; a bug fix has a test that failed before it. Tests never touch the network, GitHub, Pi or the real home folder: use `tmp_path`, the `support` and `projects` fixtures in `tests/conftest.py`, and a fake runner or fetcher.
+- **Tests come with the change.** New behaviour has a unit test; a bug fix has a test that failed before it. A change to the page has a page test. Tests never touch the network, GitHub, Pi or the real home folder: use `tmp_path`, the `support` and `projects` fixtures in `tests/conftest.py`, and a fake runner or fetcher.
 - **Pass `now` in.** Functions that depend on the time take it as a parameter, so tests are exact.
 - **Standard library only** in `deskboard/`. The Mac app ships the package as plain files and runs it with whatever `python3` is installed. If you need a dependency, open an issue first.
 - **Sources do not raise.** A source that cannot read its data returns an error marker and the board keeps drawing.
 - **Validate what you did not write.** Anything from a model or a remote service is cleaned in Python before the board shows it: known fields only, capped lengths, `https` links only. See "Safety rules" in the architecture guide.
 - **Settings have three homes.** A new setting gets a default in `deskboard/config.py`, a line in `config.example.toml` and a row in `docs/customization.md`. A test keeps the first two equal.
-- **The state object is a contract.** If you change it, change the page, the table in `docs/architecture.md` and `tests/test_board.py` in the same pull request.
+- **The state object is a contract.** If you change it, change the page, the table in `docs/architecture.md`, `tests/test_board.py` and the scenarios in `tests/page/` in the same pull request.
 - **Comments say why.** Keep them for what the code cannot say: the reason for a threshold, a rule that must hold.
 - **English** for code, comments, UI text, issues and pull requests.
 
@@ -84,6 +110,7 @@ Branch from `main`; never commit to `main` directly (a pre-commit hook refuses).
 |---|---|---|
 | Lint | every pull request | `pre-commit run --all-files` |
 | Unit Test | every pull request | `pytest` on Python 3.11 and 3.13 |
+| Page Test | every pull request | `pytest tests/page` in headless WebKit and Chromium |
 | Mac CI | pull requests that touch `app/`, `web/`, `deskboard/` or `build.sh` | The app builds and its bundled collector runs |
 | PR description | every non-draft pull request | Title tag, Motivation, Modifications |
 

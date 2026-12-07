@@ -1,0 +1,49 @@
+name: Page Test
+
+# Draws web/index.html in a headless browser from states the real pipeline
+# builds, and checks what reached the DOM. A separate job, because it needs
+# Playwright and a browser and the unit tests must keep needing nothing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: page-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  page-test:
+    name: page-test (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # WebKit is the engine the Mac shell draws with; Chromium is a second opinion.
+        browser: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: python -m pip install -e ".[page]"
+
+      - name: Install the browser
+        run: python -m playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Run page tests
+        env:
+          DESKBOARD_PAGE_BROWSER: ${{ matrix.browser }}
+          # Without a browser these tests skip; here that must be a failure.
+          DESKBOARD_PAGE_TESTS: '1'
+        run: pytest tests/page -v
