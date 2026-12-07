@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var noting = false
     private var lastNoteTry = Date.distantPast
     private var loadedFonts = ""
+    // The items a brief is being made for, so a second click does not start a second agent.
+    private var briefing = Set<String>()
     // Seconds between runs. The defaults match deskboard/config.py; each collect may change them.
     private var refreshEvery: TimeInterval = 20
     private var triageEvery: TimeInterval = 30 * 60
@@ -378,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         if let id = body["openSession"] as? String { openSession(id) }
         if (body["dismissNote"] as? Bool) == true { endOfDayNote("dismiss") }
+        if let id = body["brief"] as? String { brief(id) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
@@ -400,6 +403,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               let claude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop")
         else { return }
         NSWorkspace.shared.open([url], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    // "What is this?" on a Needs you item. The page sends only the item's id, which must be the
+    // sixteen hex digits board.item_id makes; `python3 -m deskboard brief --item <id>` finds the
+    // item itself, runs the agent (or reads the brief it kept) and prints {id, status, text}.
+    // The page is always answered, so it never waits forever, and only with those three fields.
+    private func brief(_ id: String) {
+        let hex = Set("0123456789abcdef")
+        guard id.count == 16, id.allSatisfy({ hex.contains($0) }), !briefing.contains(id) else { return }
+        briefing.insert(id)
+        let workDir = resources
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-m", "deskboard", "brief", "--item", id]
+            process.currentDirectoryURL = workDir
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+            process.environment = env
+            let out = Pipe()
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            var data = Data()
+            if (try? process.run()) != nil {
+                data = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.briefing.remove(id)
+                let found = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                var answer: [String: Any] = ["id": id, "status": "error", "text": ""]
+                if found?["id"] as? String == id, let status = found?["status"] as? String {
+                    answer["status"] = status
+                    answer["text"] = found?["text"] as? String ?? ""
+                }
+                if let payload = try? JSONSerialization.data(withJSONObject: answer),
+                   let json = String(data: payload, encoding: .utf8) {
+                    self.web.evaluateJavaScript("window.showBrief(\(json))", completionHandler: nil)
+                }
+            }
+        }
     }
 
     // Leaves a small record of the last render so a broken board can be diagnosed from a terminal.

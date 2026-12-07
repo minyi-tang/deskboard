@@ -1,4 +1,5 @@
 from deskboard import board, config
+from deskboard.agent import brief
 from tests.conftest import NOW, assistant, event, user, write_copilot, write_log
 
 EMPTY = {"waiting": [], "running": [], "done": []}
@@ -83,7 +84,21 @@ def test_every_needs_you_item_has_the_same_fields():
             "url",
             "session",
             "lastTouched",
+            "id",
         }
+
+
+def test_an_item_keeps_its_id_while_it_waits_and_no_two_items_share_one():
+    # Two sessions asking the same thing, and a triage that says one thing twice.
+    agents = dict(EMPTY, waiting=[dict(waiting(), session=SESSION), dict(waiting(), id="t")])
+    triage = {"needsYou": [{"title": "Reply to Dana"}, {"title": "Reply to Dana"}]}
+    gh = {"fetchedAt": NOW, "reviewRequested": [gh_pr("Add cache")]}
+    ids = [n["id"] for n in board.build_needs_you(agents, gh, triage, NOW)]
+    assert all(brief.ITEM_ID.fullmatch(i) for i in ids)
+    assert len(set(ids)) == 5
+    # Ten minutes on the detail counts more minutes, and the item is still the same item.
+    later = board.build_needs_you(agents, gh, triage, NOW + 600)
+    assert [n["id"] for n in later] == ids
 
 
 def test_a_blocked_session_is_named_by_its_tool():

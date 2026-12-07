@@ -243,6 +243,144 @@ def test_a_note_of_the_wrong_shape_never_breaks_the_page(note, built, page_board
     assert seen["note"]["shown"] == (isinstance(note, dict) and note.get("day") == "2027-01-14")
 
 
+# The brief of a Needs you item: what the panel offers, what is open, and whether it stayed inside.
+BRIEF = """() => {
+  const el = document.getElementById('needs'), box = el.querySelector('.brief');
+  const within = (a, b) => a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && a.left >= b.left - 1 && a.right <= b.right + 1;
+  const item = box && box.closest('.need, .featured');
+  return {
+    asks: [...el.querySelectorAll('[data-brief]')].map((b) => b.dataset.brief),
+    open: [...el.querySelectorAll('[data-brief][aria-expanded="true"]')].map((b) => b.dataset.brief),
+    boxes: el.querySelectorAll('.brief').length,
+    text: box ? box.textContent : '',
+    children: box ? box.children.length : 0,
+    in_its_item: !!item && item.querySelector('[data-brief]').getAttribute('aria-expanded') === 'true',
+    in_the_panel: !!box && box.getClientRects().length > 0 && within(box.getBoundingClientRect(), el.getBoundingClientRect()),
+    overflow: el.scrollHeight > el.clientHeight + 1,
+  };
+}"""
+ITEM_ID = re.compile(r"[0-9a-f]{16}")
+
+
+def ask(page_board, item):
+    page_board.page.click('#needs [data-brief="%s"]' % item)
+    return page_board.page.evaluate(BRIEF)
+
+
+def answer(page_board, found):
+    """What the shell does when `brief --item` has printed its answer."""
+    page_board.page.evaluate("(found) => window.showBrief(found)", found)
+    return page_board.page.evaluate(BRIEF)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_every_item_drawn_in_needs_you_offers_a_brief_by_its_id(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    seen = page_board.page.evaluate(BRIEF)
+    shown = state["needsYou"]
+    assert seen["asks"] == [n["id"] for n in shown[: len(seen["asks"])]]
+    assert bool(seen["asks"]) == bool(shown)
+    assert all(ITEM_ID.fullmatch(item) for item in seen["asks"])
+    assert seen["boxes"] == 0 and seen["open"] == []
+    assert page_board.messages("brief") == []
+
+
+@pytest.mark.parametrize("which", [0, -1], ids=["first", "last"])
+def test_what_is_this_shows_the_brief_inside_its_item(which, built, page_board):
+    state = built["busy"]
+    before = page_board.look()
+    page_board.render(state)
+    offered = page_board.page.evaluate(BRIEF)["asks"]
+    assert len(offered) > 2
+    # The other item is one the open brief can never push out of the panel.
+    item, other = offered[which], offered[1 + which]
+
+    # Asked: the shell is sent the id and nothing else, and the item says it is waiting.
+    seen = ask(page_board, item)
+    assert page_board.messages("brief") == [item]
+    assert seen["open"] == [item] and seen["boxes"] == 1
+    assert seen["text"] and seen["in_its_item"] and seen["in_the_panel"] and not seen["overflow"]
+    waiting = seen["text"]
+
+    # Answered: the text is shown as text, capped, and the panel still holds it all.
+    seen = answer(
+        page_board, {"id": item, "status": "ok", "text": states.HOSTILE + "\n" + "word " * 2000}
+    )
+    page_board.page.wait_for_timeout(200)
+    assert seen["text"].startswith(states.HOSTILE) and seen["text"] != waiting
+    assert len(seen["text"]) <= 1200 and seen["children"] == 0
+    assert seen["in_its_item"] and seen["in_the_panel"] and not seen["overflow"]
+    assert_no_markup_got_through(page_board.look(), before)
+    brief = seen["text"]
+
+    # The next collect redraws the panel; the brief stays open.
+    page_board.render(state)
+    assert page_board.page.evaluate(BRIEF)["text"] == brief
+
+    # A second click puts it away, a third brings it back without asking the shell again.
+    seen = ask(page_board, item)
+    assert seen["boxes"] == 0 and seen["open"] == []
+    assert page_board.page.evaluate(BRIEF)["asks"] == offered
+    seen = ask(page_board, item)
+    assert seen["text"] == brief and page_board.messages("brief") == [item]
+
+    # One brief at a time.
+    seen = ask(page_board, other)
+    assert seen["open"] == [other] and seen["boxes"] == 1 and seen["text"] == waiting
+    assert page_board.messages("brief") == [item, other]
+    assert page_board.messages("open") == [] and page_board.messages("openSession") == []
+
+
+@pytest.mark.parametrize("status", ["off", "gone", "error", "ok", "anything else"])
+def test_a_brief_that_could_not_be_made_says_so_and_can_be_asked_again(status, built, page_board):
+    state = built["roomy"]
+    before = page_board.look()
+    page_board.render(state)
+    item = state["needsYou"][0]["id"]
+    waiting = ask(page_board, item)["text"]
+    # "ok" with no text is not a brief either.
+    seen = answer(
+        page_board, {"id": item, "status": status, "text": states.HOSTILE if status != "ok" else 7}
+    )
+    page_board.page.wait_for_timeout(200)
+    assert seen["boxes"] == 1 and seen["text"] and seen["text"] != waiting
+    assert seen["children"] == 0 and seen["in_the_panel"] and not seen["overflow"]
+    assert_no_markup_got_through(page_board.look(), before)
+    ask(page_board, item)
+    assert ask(page_board, item)["text"] == waiting
+    assert page_board.messages("brief") == [item, item]
+
+
+def test_an_answer_nobody_asked_for_is_ignored(built, page_board):
+    state = built["roomy"]
+    page_board.render(state)
+    item = state["needsYou"][0]["id"]
+    brief = {"status": "ok", "text": "Not asked for."}
+    for found in (
+        None,
+        7,
+        "x",
+        [],
+        {},
+        brief,
+        dict(brief, id=item),
+        dict(brief, id=states.HOSTILE),
+    ):
+        assert answer(page_board, found)["boxes"] == 0
+    waiting = ask(page_board, item)["text"]
+    assert answer(page_board, dict(brief, id="f" * 16))["text"] == waiting
+    assert answer(page_board, dict(brief, id=item))["text"] == "Not asked for."
+
+
+def test_an_id_of_the_wrong_shape_offers_no_brief(built, page_board):
+    poisoned = states.poison(built["busy"], states.SCRIPT_LINK)
+    page_board.render(dict(poisoned, board=built["busy"]["board"]))
+    assert page_board.page.evaluate(BRIEF)["asks"] == []
+    page_board.page.evaluate("() => window.showBrief({ id: 'x', status: 'ok', text: 'x' })")
+    assert page_board.messages("brief") == []
+
+
 def test_a_new_state_leaves_nothing_of_the_old_one(built, open_board):
     for first, second in (
         ("busy", "first_run"),

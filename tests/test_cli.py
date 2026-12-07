@@ -1,8 +1,10 @@
 import json
+import time
 
 import pytest
 
 from deskboard import cli
+from deskboard.agent import brief
 from tests.conftest import assistant, user, write_log
 
 
@@ -56,6 +58,23 @@ def test_triage_and_brief_report_that_the_agent_is_off(config_file, capsys):
     assert cli.main(["--config", config_file, "triage"]) == 3
     assert cli.main(["--config", config_file, "brief", "the", "budget"]) == 1
     assert "The agent is off" in capsys.readouterr().err
+    assert cli.main(["--config", config_file, "brief"]) == 2
+
+
+def test_brief_for_an_item_always_prints_one_json_answer(config_file, support, capsys):
+    item = "0123456789abcdef"
+    assert cli.main(["--config", config_file, "brief", "--item", item]) == 1
+    assert json.loads(capsys.readouterr().out) == {"id": item, "status": "off", "text": ""}
+    assert cli.main(["--config", config_file, "brief", "--item", "../x"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "error"
+    # A brief that was kept is read without the agent.
+    brief.keep(item, "Dana is waiting.", time.time())
+    assert cli.main(["--config", config_file, "brief", "--item", item]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "id": item,
+        "status": "ok",
+        "text": "Dana is waiting.",
+    }
 
 
 def test_config_prints_the_settings_in_effect(config_file, capsys):
