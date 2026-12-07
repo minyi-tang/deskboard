@@ -80,6 +80,10 @@ python3 -m deskboard recall staging certificate
 python3 -m deskboard brief "Dana's question about the Q3 budget"
 ```
 
+```bash
+python3 -m deskboard recall --mail office lease
+```
+
 It runs on Pi with a tool allowlist, read-only, and nothing it returns reaches the board unvalidated. Setup is in [docs/agent.md](docs/agent.md).
 
 Setup has several parts: Python, the `gh` login, Pi, its provider login and its MCP servers. To check them all, and get the command that fixes each one that is missing:
@@ -92,7 +96,7 @@ python3 -m deskboard doctor
 
 Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.
 
-Built and unit-tested, but not yet run against real mail: the Pi triage and briefs.
+Built and unit-tested, but not yet run against real mail: the Pi triage, briefs and mail search.
 
 Not built yet: Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 

@@ -11,6 +11,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 | `python3 -m deskboard triage` | Every `agent.triage_minutes` (30 by default), from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
 | `python3 -m deskboard brief <subject>` | On demand | Gives the background on one thing: what it is, what was decided before, what is open |
 | `python3 -m deskboard recall <words>` | On demand, and inside `brief` | Searches past Claude sessions. No model. |
+| `python3 -m deskboard recall --mail <words>` | On demand | Asks Pi to search your mail and lists the matching threads: subject, sender, date and link |
 | `python3 -m deskboard doctor` | On demand | Checks Python, `gh`, Pi, its provider login and its MCP servers. No model. |
 
 `recall` is the memory the agent draws on. Most of what you have worked on is written down in session logs; `recall` finds the sessions that mention a set of words and returns the title, repository, date and the passage. `brief` runs `recall` first, then gives Pi those excerpts together with your read-only mail and calendar tools, and asks for a short answer with sources.
@@ -19,6 +20,19 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 python3 -m deskboard recall staging certificate
 python3 -m deskboard brief "Dana's question about the Q3 budget"
 ```
+
+`recall --mail` looks in mail instead of sessions, and unlike plain `recall` it needs the agent: Pi runs once with your tool allowlist, which has to include a mail search tool (`mcp__gmail__search_threads` for Google's server).
+
+```bash
+python3 -m deskboard recall --mail office lease
+```
+
+```
+Lease renewal for the office  [Sam Rivera]  2026-03-14
+    https://mail.google.com/mail/u/0/#inbox/THREAD_ID
+```
+
+Add `--json` for a list of objects with `subject`, `sender`, `date` and, when there is one, `url`. Whatever Pi answers is cleaned before it is printed: only those four fields, at most 10 threads, capped lengths, no control characters, and a link only when it is `https`. The exit code is 0 when the search ran (also when nothing matched), 3 when the agent is off, and 1 when Pi failed or its answer held no JSON; the reason goes to standard error.
 
 ## Setting it up
 
@@ -136,4 +150,4 @@ With `mcp__gmail__*`, the agent could call `send_message` if the OAuth grant all
 
 ## Status
 
-The Pi runner, the output cleaning and the brief are covered by unit tests with a stand-in for Pi. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned. That is the first item of milestone 2 in ROADMAP.md.
+The Pi runner, the output cleaning, the brief and the mail search are covered by unit tests with a stand-in for Pi. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned. That is the first item of milestone 2 in ROADMAP.md.
