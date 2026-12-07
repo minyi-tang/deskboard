@@ -33,13 +33,13 @@ SIZES = ((1280, 720), (1440, 900), (1920, 1080), (2560, 1440))
 DESIGNED_FOR = (1440, 900)
 SCENARIOS = sorted(states.SCENARIOS)
 SHOTS = os.environ.get("DESKBOARD_PAGE_SHOTS")
-# Boxes land on fractions of a pixel once the page is scaled.
-SLACK = 1.5
+# The page fits its lists with whole CSS pixels and a pixel to spare, so a row may sit a pixel or so
+# over; less than two CSS pixels is rounding, not a cut. In window pixels that grows with the page scale.
+SLACK = 2
 
 # The boxes of the header and the panels, in window pixels, and everything in them that is cut off.
 MEASURE = """
 (ids) => {
-  const SLACK = 1.5;
   const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const shown = (el) => el.getClientRects().length > 0;
   const say = (el) => {
@@ -53,6 +53,7 @@ MEASURE = """
   // Window pixels per CSS pixel: the page scales itself with zoom.
   const board = document.getElementById('board');
   const scale = board.getBoundingClientRect().width / board.offsetWidth;
+  const SLACK = 2 * scale;
   const inside = (el, style) => {
     const r = box(el), px = (side) => (parseFloat(style['border' + side + 'Width']) + parseFloat(style['padding' + side])) * scale;
     return [r[0] + px('Left'), r[1] + px('Top'), r[2] - px('Right'), r[3] - px('Bottom')];
@@ -109,24 +110,24 @@ CLEAR = "() => document.querySelectorAll('[style*=outline]').forEach((el) => { e
 
 def problems(measured):
     """Every layout fault in what MEASURE saw, one line each, naming the panel."""
-    boxes = measured["boxes"]
+    boxes, slack = measured["boxes"], SLACK * measured["scale"]
     found = []
     for name, (left, top, right, bottom) in boxes.items():
         over = max(-left, -top, right - measured["width"], bottom - measured["height"])
-        if over > SLACK:
+        if over > slack:
             found.append("%s: leaves the window by %dpx" % (name, round(over)))
         if name != "header" and (right - left < 200 or bottom - top < 150):
             found.append("%s: is only %d by %d" % (name, right - left, bottom - top))
     for a, b in itertools.combinations(boxes, 2):
         (al, at, ar, ab), (bl, bt, br, bb) = boxes[a], boxes[b]
         wide, tall = min(ar, br) - max(al, bl), min(ab, bb) - max(at, bt)
-        if wide > SLACK and tall > SLACK:
+        if wide > slack and tall > slack:
             found.append("%s: overlaps %s by %d by %d px" % (a, b, round(wide), round(tall)))
     # The panels fill the board: one with nothing under it goes as far down as the lowest does.
     floor = max(bottom for _, _, _, bottom in boxes.values())
     for name, (left, _, right, bottom) in boxes.items():
         under = [b for b in boxes.values() if b[1] >= bottom and b[0] < right and b[2] > left]
-        if not under and floor - bottom > SLACK:
+        if not under and floor - bottom > slack:
             found.append("%s: stops %dpx short of the bottom of the board" % (name, floor - bottom))
     return found + ["%s: %s" % (item["panel"], item["text"]) for item in measured["cut"]]
 
