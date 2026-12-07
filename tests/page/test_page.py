@@ -6,6 +6,7 @@ links go only where the state said, and nothing throws. Wording and layout are
 free to change; where board.panels places a panel is not.
 """
 
+import copy
 import datetime
 import itertools
 import re
@@ -204,6 +205,61 @@ def test_a_new_state_leaves_nothing_of_the_old_one(built, open_board):
         reused.render(built[first])
         reused.render(built[second])
         assert on_screen(reused.look()) == on_screen(fresh.look()), (first, second)
+
+
+TOUCHED = """() => {
+  const el = document.getElementById('needs');
+  const lines = [...el.querySelectorAll('.touched')];
+  return {
+    lines: lines.map((n) => ({ text: n.textContent, shown: n.getClientRects().length > 0 })),
+    cut: el.scrollHeight - el.clientHeight,
+  };
+}"""
+
+
+def test_an_item_names_the_past_session_it_last_came_up_in(built, page_board):
+    state = built["touched"]
+    before = page_board.look()
+    page_board.render(state)
+    known = [n["lastTouched"] for n in state["needsYou"] if n["lastTouched"]]
+    lines = page_board.page.evaluate(TOUCHED)["lines"]
+    # One line for each item with a match, and none for the others.
+    assert len(lines) == len(known) == 2
+    for line, match in zip(lines, known):
+        assert line["shown"]
+        assert flat(match["title"]) in flat(line["text"]) and match["repo"] in line["text"]
+    # Three days before the tests' clock is a Tuesday, and the day is what the line says.
+    assert "Tue" in lines[0]["text"]
+    assert_no_markup_got_through(page_board.look(), before)
+
+
+def test_a_last_touched_line_of_the_wrong_shape_is_not_drawn(built, page_board):
+    state = copy.deepcopy(built["touched"])
+    wrong = ["text", 7, [], {"title": None, "at": NOW}, {"title": "x", "at": "then"}, {"at": NOW}]
+    for bad in wrong:
+        for item in state["needsYou"]:
+            item["lastTouched"] = bad
+        page_board.render(state)
+        assert page_board.page.evaluate(TOUCHED)["lines"] == [], bad
+
+
+@pytest.mark.parametrize("detail", [None, "Short.", "A detail that takes more than one line. " * 4])
+def test_last_touched_lines_never_push_anything_out_of_the_panel(detail, built, page_board):
+    bare = copy.deepcopy(built["busy"])
+    assert len(bare["needsYou"]) > 5
+    for item in bare["needsYou"]:
+        item["detail"] = detail or item["detail"]
+    full = copy.deepcopy(bare)
+    for n, item in enumerate(full["needsYou"]):
+        title = "A session with a long title that cannot fit on the line it is given " * 2
+        item["lastTouched"] = {"title": title, "repo": "ledger", "at": NOW - n * 86400}
+    page_board.render(bare)
+    without = page_board.page.evaluate(TOUCHED)
+    page_board.render(full)
+    drawn = page_board.page.evaluate(TOUCHED)
+    assert without["lines"] == [] and len(drawn["lines"]) == 5
+    # Whatever the panel cut off before, the lines add nothing to it: those without room are hidden.
+    assert drawn["cut"] <= max(without["cut"], 1)
 
 
 def test_any_choice_of_panels_leaves_no_empty_box(built, page_board):

@@ -25,7 +25,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 | Sources | `deskboard/sources/` | Reading one place each and returning plain dicts | Call a model, or know about other sources |
 | Board | `deskboard/board.py` | Ranking source results into the state object | Read files or the network itself |
 | Agent | `deskboard/agent/` | Everything that needs a model, through Pi | Write to the board without validation |
-| Recall | `deskboard/recall.py`, `deskboard/recall_index.py` | Searching past sessions, with no model | Change anything it reads |
+| Recall | `deskboard/recall.py`, `deskboard/recall_index.py`, `deskboard/last_touched.py` | Searching past sessions, with no model | Change anything it reads |
 | Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
 | Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
 | Shell | `app/main.swift` | The desktop window, timers, opening links and sessions | Hold logic the tests cannot reach |
@@ -54,6 +54,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `triage-error.txt` | agent | Why the last triage failed, removed on the next good run. The triage source reads it for the Today panel |
 | `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
 | `recall-index.sqlite3` | recall | A search index of session text, readable by the user only; see "Recall and its index" |
+| `last-touched.json` | recall | For each Needs you item, the past session it last came up in, readable by the user only; see "Last touched" |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -66,7 +67,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 |---|---|---|
 | `generatedAt` | number | Epoch seconds of this collect |
 | `headline` | string | The one sentence at the top |
-| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session}` |
+| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session, lastTouched}` |
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
@@ -83,6 +84,8 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
 
 `session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
+
+`lastTouched` on a `needsYou` item is the past session the item last came up in, `{title, repo, at}` (the session's title, its repository or null, and epoch seconds), or null when no session matches well enough. The page draws it as one line under the item, "Last touched Tue in <title>, <repo>", and hides the line when the panel has no room for it. See "Last touched" under "Recall and its index".
 
 `triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
 
@@ -148,6 +151,28 @@ The index is a cache of the logs, never a second source of truth:
 
 Change `recall_index.VERSION` whenever the tables or what `recall.read_log` puts into them change, so that existing indexes are rebuilt.
 
+### Last touched
+
+`last_touched.lookup` gives each Needs you item the past session it last came up in. It runs inside every collect, so it calls no model and is built to cost nothing most of the time.
+
+What is searched for is the item's subject: the title of a waiting session, the title the triage gave, or a pull request's title. A grouped line ("Checks are failing on 4 of your pull requests") has no one subject and gets nothing.
+
+The matching rule, in `last_touched.py`:
+
+- **Key words.** Up to six words of the subject, without grammar words, the verbs every pull request title has (add, fix, update), numbers, and words shorter than three letters. A subject with fewer than two key words is not searched.
+- **Together, in one message.** A session matches when one thing the user or Claude said holds at least three quarters of the key words (all of them when there are three or fewer) within 240 characters of each other. Words scattered over a session, or over a long answer, do not count. A key word must start a word ("cache" finds "caches", not "recache"), except in scripts written without spaces.
+- **The most recent wins.** Among the sessions that match, the one where such a message was said last is named, with the time of that message.
+- **Never itself.** A waiting session's own log is left out of the search for its item.
+- **Nothing rather than a guess.** No match means no line.
+
+What keeps collect fast:
+
+- **Answers are kept by item** in `last-touched.json`, for ten minutes (`TTL_SECONDS`), whether a session was found or not. A warm collect reads that file and searches nothing. The file is keyed by a hash of the subject, holds session titles and repository names, is readable by the user only, and drops an item's entry when the item leaves the board.
+- **The index only.** The search goes through `recall_index.passages_with`; the logs are never read directly from a collect. When the index cannot be used the items simply have no line. The first collect after an install, or after the index is deleted, builds the index once.
+- **A time budget.** The searches of one collect stop after `BUDGET_SECONDS`; the items left over are answered by the next collects, and show their previous answer until then.
+
+`recall.last_touched = false` switches it off and deletes `last-touched.json`; so does turning off `recall.index` or the Claude sessions source. Change `last_touched.VERSION` when the rule or the shape of an answer changes, so kept answers are dropped.
+
 ## Safety rules
 
 These are requirements on every change, not suggestions.
@@ -184,4 +209,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 The page's theme list (`THEMES` and the `data-theme` rules in `web/index.html`) mirrors `config.THEMES`; a test keeps them equal.
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the last-touched rule and its cache, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

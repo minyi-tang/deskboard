@@ -57,3 +57,4 @@ notify_after_minutes = 30    # how long a session waits on you before that (1 to
 window_days = 30             # how far back session search looks
 limit = 8                    # most sessions returned
 index = true                 # keep a search index of session text in the support folder
+last_touched = true          # say under a Needs you item which past session it last came up in

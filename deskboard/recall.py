@@ -153,13 +153,8 @@ def scan(files, terms):
             yield path, got[0], got[1]
 
 
-def search(query, now, config):
-    """Sessions that mention every word of ``query``, most relevant first."""
-    terms = terms_of(query)
-    if not terms:
-        return []
-    settings = config["recall"]
-    since = now - settings["window_days"] * 86400
+def logs_since(config, since):
+    """(path, mtime, size) of every session log written to at or after ``since``."""
     files = []
     for path in log_paths(config["sources"]["claude_sessions"]):
         try:
@@ -168,6 +163,17 @@ def search(query, now, config):
             continue
         if stat.st_mtime >= since:
             files.append((path, stat.st_mtime, stat.st_size))
+    return files
+
+
+def search(query, now, config):
+    """Sessions that mention every word of ``query``, most relevant first."""
+    terms = terms_of(query)
+    if not terms:
+        return []
+    settings = config["recall"]
+    since = now - settings["window_days"] * 86400
+    files = logs_since(config, since)
     sessions = None
     if settings["index"]:
         sessions = recall_index.sessions(files, terms, read_log)

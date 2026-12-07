@@ -40,6 +40,10 @@ def cases(state):
     seen.update(("panel", name, "shown" if name in shown else "hidden") for name in config.PANELS)
     seen.add(("needs_you", size(state["needsYou"])))
     seen.add(("needs_you", "more than fits") if len(state["needsYou"]) > 6 else ("needs_you", ""))
+    seen.update(
+        ("last_touched", "known" if item["lastTouched"] else "unknown")
+        for item in state["needsYou"]
+    )
     for lane in LANES:
         seen.add((lane, size(state["agents"][lane])))
         seen.update(("tool", s["tool"]) for s in state["agents"][lane])
@@ -55,6 +59,7 @@ def test_the_scenarios_cover_every_panel_and_every_empty_state(built):
     wanted = {("panel", name, how) for name in config.PANELS for how in ("shown", "hidden")}
     wanted |= {(lane, how) for lane in LANES for how in ("none", "few", "many")}
     wanted |= {("needs_you", how) for how in ("none", "few", "many", "more than fits")}
+    wanted |= {("last_touched", "known"), ("last_touched", "unknown")}
     wanted |= {("tool", "Claude"), ("tool", "Copilot")}
     wanted |= {("github", how) for how in ("off", "unreachable", "stale", "nothing", "something")}
     wanted |= {("today", how) for how in ("free", "now", "next")}
@@ -96,6 +101,17 @@ def test_hostile_strings_survive_the_pipeline_to_reach_the_page(built):
     assert state["leftOut"] == states.HOSTILE
     assert state["todos"][0] == states.HOSTILE
     assert state["triage"]["error"] == states.HOSTILE
+
+
+def test_the_touched_scenario_names_past_sessions_and_only_where_one_matches(built):
+    lines = [item["lastTouched"] for item in built["touched"]["needsYou"]]
+    assert [line and (line["title"], line["repo"]) for line in lines] == [
+        ("Billing schema review", "ledger"),
+        (states.HOSTILE, "finance"),
+        None,
+        None,
+    ]
+    assert lines[0]["at"] == NOW - 3 * 86400
 
 
 def test_poison_reaches_every_string_and_link():

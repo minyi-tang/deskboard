@@ -84,6 +84,17 @@ def copilot(lane, n, title, repo="site", text="Which port should it listen on?",
     return "copilot-%d" % n, events, "repository: me/%s\n" % repo
 
 
+def past(n, title, said, repo="app", days=3):
+    """A Claude session from days ago: too old for any lane, still within reach of recall."""
+    at = NOW - days * 86400
+    lines = [
+        {"type": "custom-title", "customTitle": title},
+        user(at, said, cwd="/Users/me/code/" + repo),
+        assistant(at + 60, "Done.", stop="end_turn"),
+    ]
+    return session_id(n), lines
+
+
 def pull(title, repo="app", n=1, draft=False, review=None, checks=None):
     """A pull request or issue node, as GitHub's GraphQL search returns it."""
     return {
@@ -322,6 +333,20 @@ def calendar_only(root):
     return build(root, gh=answer(), triage={"today": today})
 
 
+def touched(root):
+    """Some items came up in a past session, one of them with markup in its title, and some did not."""
+    return build(
+        root,
+        claude=[
+            claude("waiting", 1, "Migrate the billing tables", text="Which column type?"),
+            past(2, "Billing schema review", "Plan how to migrate the billing tables", "ledger"),
+            past(3, HOSTILE, "Draft the reply to Dana about the budget", "finance", days=10),
+        ],
+        gh=answer(review=[pull("Add a cache", "api", 3)]),
+        triage={"needsYou": FULL_TRIAGE["needsYou"][:2]},
+    )
+
+
 def hostile(root, per_lane):
     """Markup in every string a session, GitHub, the agent or the config file can supply."""
     lanes = ("waiting", "running", "done")
@@ -372,6 +397,7 @@ SCENARIOS = {
         sources_off,
         own_list,
         calendar_only,
+        touched,
         hostile_cards,
         hostile_rows,
     )
