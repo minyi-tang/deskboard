@@ -14,7 +14,7 @@ import json
 import os
 from unittest import mock
 
-from deskboard import board, config
+from deskboard import board, config, snooze
 from deskboard.agent import note as agent_note
 from deskboard.agent import triage as agent_triage
 from deskboard.sources import github
@@ -131,6 +131,7 @@ def build(
     todos=(),
     note=None,
     overrides=None,
+    snoozed=(),
 ):
     """Run the real pipeline over made-up inputs, in the new folder ``root``.
 
@@ -165,6 +166,10 @@ def build(
         written = agent_note.compose(note[0], NOW - 86400, note[1])
         os.makedirs(os.path.join(support, note_source.NOTES_DIR))
         agent_triage.write_atomically(note_source.note_path(support, written["day"]), written)
+    # What the user set aside just now, as (id, mark, choice): the ids come from an
+    # earlier build over the same inputs.
+    for item_id, mark, choice in snoozed:
+        snooze.add(support, item_id, mark, choice, NOW)
 
     settings = copy.deepcopy(overrides or {})
     sources = settings.setdefault("sources", {})
@@ -385,6 +390,30 @@ def touched(root):
     )
 
 
+def with_some_hidden(root, count):
+    """A board after the user set its first ``count`` items aside, or all of them."""
+    inputs = dict(
+        claude=[claude("waiting", 1, "Set up storage", pr=PR % ("app", 7))],
+        gh=answer(review=[pull("Add a cache", "api", 3)]),
+        triage=FULL_TRIAGE,
+        overrides=AGENT_ON,
+    )
+    before = build(os.path.join(str(root), "before"), **inputs)["needsYou"]
+    chosen = before[: len(before) if count is None else count]
+    hide = [(n["id"], n["mark"], snooze.CHOICES[i % 3]) for i, n in enumerate(chosen)]
+    return build(os.path.join(str(root), "after"), snoozed=hide, **inputs)
+
+
+def some_set_aside(root):
+    """Two items are set aside, the blocked session among them; the rest are still shown."""
+    return with_some_hidden(root, 2)
+
+
+def all_set_aside(root):
+    """Everything that needed the user is set aside."""
+    return with_some_hidden(root, None)
+
+
 def hostile(root, per_lane):
     """Markup in every string a session, GitHub, the agent or the config file can supply."""
     lanes = ("waiting", "running", "done")
@@ -437,6 +466,8 @@ SCENARIOS = {
         own_list,
         calendar_only,
         touched,
+        some_set_aside,
+        all_set_aside,
         hostile_cards,
         hostile_rows,
     )

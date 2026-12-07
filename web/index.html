@@ -151,6 +151,24 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .touched[hidden] { display: none; }
 .featured .touched { margin-top: 6px; }
 .more { margin-top: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+/* The panel's last line: what did not fit on the left, what was set aside on the right. */
+.foot { margin-top: auto; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; white-space: nowrap; }
+.foot .more { margin-top: 0; }
+.back { margin-left: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.back button { height: auto; padding: 0; margin-left: 8px; border-radius: 4px; background: none; color: var(--text-2); font: 500 13px/18px var(--sans); }
+.back button:hover { background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+/* Set an item aside: a small bar that shows only while the pointer or the keyboard is on the item.
+   It sits in the gap above the item's text, at the right, so it covers nothing and moves nothing. */
+.featured, .need { position: relative; }
+.aside { position: absolute; z-index: 1; right: 0; top: -14px; display: flex; padding: 2px; border-radius: 999px; opacity: 0; pointer-events: none; transition: opacity .12s;
+  background: var(--pop); border: 1px solid rgba(var(--edge),0.18); box-shadow: 0 4px 12px rgba(var(--shade),0.3);
+  -webkit-backdrop-filter: blur(28px); backdrop-filter: blur(28px); }
+.featured .aside { top: 11px; }
+.featured:hover .aside, .need:hover .aside, .aside:focus-within { opacity: 1; pointer-events: auto; }
+.aside button { height: 22px; padding: 0 9px; background: none; color: var(--text-3); font-size: 12px; }
+.aside button:hover { background: rgba(var(--glass),0.16); color: var(--text); }
+/* Clicked, and waiting for the next collect to take it away. */
+.going { opacity: .4; pointer-events: none; }
 .need[hidden] { display: none; }
 /* "What is this?": a text action beside Open. The brief opens inside its item, in a box that scrolls
    rather than grows; the rows that no longer fit under it are hidden and counted, never cut. */
@@ -346,13 +364,35 @@ window.showBrief = function (found) {
   if (state) { renderNeeds(state.needsYou || [], Date.now() / 1000); report(); }
 };
 
+// Setting an item aside. The board (not the page) hides it: the page only names the item by the id and mark
+// the state gave it, and the shell checks both again. Without the shell there is nobody to tell, so no bar.
+// The bar comes last in its item, so the keyboard reaches the item's own buttons first.
+const shell = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+const ASIDE = [['hour', '1 h', 'Hide for an hour'], ['tomorrow', 'Tomorrow', 'Hide until tomorrow morning'], ['dismiss', 'Dismiss', 'Hide until it changes']];
+const safeToken = (t) => (typeof t === 'string' && /^[0-9a-f]{16}$/.test(t) ? t : '');
+// Items just set aside, by id, until the next collect drops them.
+const going = new Map();
+const isGoing = (n) => Date.now() - (going.get(n.id) || 0) < 8000;
+const asideBar = (n) => (shell() && safeToken(n.id) && safeToken(n.mark)
+  ? '<div class="aside" role="group" aria-label="Set aside" data-id="' + n.id + '" data-mark="' + n.mark + '">'
+    + ASIDE.map(([how, label, hint]) => '<button data-how="' + how + '" title="' + hint + '">' + label + '</button>').join('') + '</div>'
+  : '');
+// How many items are set aside (state.setAside), with the way to get them back.
+function backLine() {
+  const hidden = state && Number.isInteger(state.setAside) && state.setAside > 0 ? state.setAside : 0;
+  return hidden ? '<div class="back">' + hidden + ' set aside' + (shell() ? '<button data-restore title="Show everything you set aside again">Bring back</button>' : '') + '</div>' : '';
+}
+
 function renderNeeds(items, now) {
   const el = document.getElementById('needs');
   const was = el.querySelector('.brief[data-for="' + openBrief + '"]');
   const scrolled = was ? was.scrollTop : 0;
   let html = '<div class="head"><h2>Needs you</h2><span class="sub">' + (items.length ? 'Most urgent first' : '') + '</span></div>';
   if (!items.length) {
-    el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">Agents, pull requests and connected inboxes are all quiet.</div></div></div>';
+    const back = backLine();
+    el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">'
+      + (back ? 'What is left is set aside until later, or until it changes.' : 'Agents, pull requests and connected inboxes are all quiet.') + '</div></div></div>'
+      + (back ? '<div class="foot">' + back + '</div>' : '');
     return;
   }
   const first = items[0];
@@ -360,18 +400,18 @@ function renderNeeds(items, now) {
   // The lines hold session titles: they are set with textContent below, never as HTML.
   const lines = [];
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
-  html += '<div class="featured"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
+  html += '<div class="featured' + (isGoing(first) ? ' going' : '') + '"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + '</div>'
     + (target(first.url, first.session) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
-    + briefBox(first) + '</div>';
+    + briefBox(first) + asideBar(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     const last = touched(n);
-    html += '<div class="need"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
+    html += '<div class="need' + (isGoing(n) ? ' going' : '') + '"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + '</div>'
-      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + '</div>';
+      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
   }
-  html += '<div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>';
+  html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>';
   el.innerHTML = html;
   el.querySelectorAll('.touched').forEach((node, i) => { node.textContent = lines[i]; node.title = lines[i]; });
   fillBrief(el, scrolled);
@@ -668,6 +708,17 @@ document.getElementById('note-dismiss').addEventListener('click', () => {
 document.addEventListener('click', (e) => { const n = document.querySelector('#note details'); if (!n.contains(e.target)) n.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('#note details').open = false; });
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-brief]'); if (t) askBrief(t.dataset.brief); });
+// The bar on a Needs you item, and "Bring back". The shell runs the change and collects again.
+document.addEventListener('click', (e) => {
+  const bridge = shell(), hit = e.target.closest ? e.target.closest('.aside button, [data-restore]') : null;
+  if (!bridge || !hit) return;
+  if (hit.hasAttribute('data-restore')) { bridge.postMessage({ bringBack: true }); return; }
+  const bar = hit.parentNode, id = safeToken(bar.dataset.id), mark = safeToken(bar.dataset.mark);
+  if (!id || !mark || !ASIDE.some(([how]) => how === hit.dataset.how)) return;
+  bridge.postMessage({ snooze: { id: id, mark: mark, how: hit.dataset.how } });
+  going.set(id, Date.now());
+  bar.parentNode.classList.add('going');
+});
 // The warnings list closes on a click anywhere else, or on Escape.
 document.addEventListener('click', (e) => { const w = document.getElementById('warnings'); if (!w.contains(e.target)) w.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('warnings').open = false; });

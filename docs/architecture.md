@@ -61,6 +61,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `recall-index.sqlite3` | recall | A search index of session text, readable by the user only; see "Recall and its index" |
 | `last-touched.json` | recall | For each Needs you item, the past session it last came up in, readable by the user only; see "Last touched" |
 | `briefs/` | agent | One file per Needs you item a brief was asked for: the cleaned text and when it was made, readable by the user only. Read again for 24 hours, then removed |
+| `snoozed.json` | `deskboard snooze` | The Needs you items the user set aside; see "Setting an item aside". Each collect drops the entries that are over |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -73,7 +74,8 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 |---|---|---|
 | `generatedAt` | number | Epoch seconds of this collect |
 | `headline` | string | The one sentence at the top |
-| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session, lastTouched, id}` |
+| `needsYou` | list | The ranked queue, without what the user set aside: `{source, blocking, title, detail, action, url, session, lastTouched, id, mark}` |
+| `setAside` | number | How many items the user's snoozes and dismissals are hiding from `needsYou` right now |
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
@@ -113,6 +115,18 @@ A notification is the one thing Deskboard does that interrupts, so the rule for 
 The shell posts through `UNUserNotificationCenter`, without sound. The alternatives were worse: `NSUserNotification` is deprecated, and `osascript -e 'display notification'` needs no permission but posts as Script Editor, so a click opens Script Editor and can never open the session. The cost of `UNUserNotificationCenter` is that macOS grants it to a signed app bundle by its bundle identifier. An ad-hoc signature is enough for that, but it must be the bundle's: `build.sh` therefore signs the bundle in a temporary folder before moving it to `build/`, because in a folder iCloud Drive syncs `codesign` refuses the bundle and the app is left with only the linker's signature. Run outside a bundle, the shell posts nothing. What macOS answered is written to `last-render.json` as `notifications`, since the shell has no other place to say that permission was refused.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
+
+### Setting an item aside
+
+An item is set aside by its `id` and its `mark`, both 16 hex digits. The `id` is the one a brief goes by (`board.item_id`): the item's source, title and link, and for a waiting session the session too. It is the same on every collect while those are the same. The `mark` covers what can change while the id stays: for a waiting session, the question and the time it was asked; for the line "Checks are failing on N of your pull requests", which pull requests; for everything else nothing.
+
+Hovering an item in Needs you shows a small bar: "1 h", "Tomorrow" (08:00 the next morning, local time) and "Dismiss". The page sends the item's `id` and `mark` and the choice to the shell, which checks their shape and runs `python3 -m deskboard snooze <hour|tomorrow|dismiss> <id> <mark>`; `snooze.py` checks them again and writes `snoozed.json`. The shell then collects, so the item is gone at once. "Bring back" runs `snooze clear`.
+
+`board.set_aside` hides an item while its entry has the same `mark` and, for "1 h" and "Tomorrow", until the entry's time. So a snoozed item comes back on time, and anything set aside comes back as soon as it changes, because a change gives it a new id or a new mark: a session that asks something else, or the same thing again later; a mail thread the agent gives a new title; a pull request that is renamed, or listed for a new reason; a different set of failing pull requests. The headline is counted from what is left, and the agent's own headline is not used while anything is hidden, because it was written about the whole list. A hidden session still shows in the Agents panel, because it is still waiting, but it is left out of `notify` until it comes back.
+
+What this cannot see: a single pull request has no mark, so one that is fixed and fails again within a week stays dismissed. And a triage item is only as stable as the agent's title for it: if the agent rewords the title, the item comes back early. That is the safe direction.
+
+Each collect prunes the file (`snooze.prune`): an entry goes when its time has come, when its item's mark changed, or when its item has not been on the board for seven days. Seven days rather than at once, because mail is not read while the Mac sleeps and GitHub can be unreachable, and an item that is only missing must not come back as new. The file holds at most 200 entries and is rewritten only when something changed.
 
 ### How a session's status is decided
 
@@ -188,6 +202,7 @@ What keeps collect fast:
 
 These are requirements on every change, not suggestions.
 
+- **Setting an item aside passes checked words only.** The id and the mark must each be 16 lowercase hex digits and the choice one of three fixed words. The check is made in the page, in the shell and in `snooze.add`, so no text from the page reaches a command line.
 - **The shell opens two things only.** An `https` link goes to the default browser. A session id goes to the Claude desktop app: the id is checked in the source, in the page and again in the shell, which accepts only a UUID, builds the `claude://resume` link itself from the parsed value, and hands it to the Claude app by bundle identifier. No string from the state object is ever opened as a link of another scheme or run as a command.
 - **The shell runs one command for the page.** `brief --item <id>`, with an id it has checked to be sixteen hex digits. It passes the page only the `id`, `status` and `text` of the answer.
 - **A brief is untrusted too.** `agent/brief.py:clean` keeps printable text only, at most 10 lines and 1200 characters, and cleans a kept file again when it is read. The page caps the length again and sets it with `textContent`.
@@ -222,4 +237,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 The page's theme list (`THEMES` and the `data-theme` rules in `web/index.html`) mirrors `config.THEMES`; a test keeps them equal.
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, the agent's output cleaning, the Pi command line, recall with and without its index, the last-touched rule and its cache, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, setting items aside and when they come back, the agent's output cleaning, the Pi command line, recall with and without its index, the last-touched rule and its cache, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

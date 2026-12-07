@@ -10,7 +10,7 @@ import hashlib
 import json
 import time
 
-from deskboard import last_touched, paths
+from deskboard import last_touched, paths, snooze
 from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import note as note_source
 from deskboard.sources import todo
@@ -21,6 +21,8 @@ WARNING_CHARS = 200
 FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
 # Every source that fills the Agents panel. Each returns the same three lanes.
 SESSION_SOURCES = ("claude_sessions", "copilot_sessions")
+# The mark of an item that has nothing about it that could change while it stays the same item.
+UNMARKED = snooze.token()
 
 
 def merge_lanes(results):
@@ -59,6 +61,9 @@ def agent_items(agents, now):
                 "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
                 "session": session,
+                # The question the user set aside. The same words asked again later are
+                # a new question, so the time it was asked is part of the mark.
+                "mark": snooze.token(s.get("ask"), s.get("since")),
                 # What to look for in past sessions: the session's subject, and
                 # its id, so that it is not found as its own background.
                 "about": (str(s["title"]), s["id"] if isinstance(s.get("id"), str) else None),
@@ -109,13 +114,14 @@ def triage_items(triage):
                     "action": entry.get("action") if url else None,
                     "url": url,
                     "session": None,
+                    "mark": UNMARKED,
                     "about": (clip(entry["title"], 90), None),
                 }
             )
     return items
 
 
-def github_item(title, detail, action, url, subject=None):
+def github_item(title, detail, action, url, subject=None, mark=()):
     return {
         "source": "github",
         "blocking": False,
@@ -124,6 +130,7 @@ def github_item(title, detail, action, url, subject=None):
         "action": action,
         "url": url,
         "session": None,
+        "mark": snooze.token(*mark) if mark else UNMARKED,
         "about": (subject, None) if subject else None,
     }
 
@@ -147,7 +154,9 @@ def github_items(gh, group_failing_above):
         repos = sorted({p["repo"] for p in failing if p.get("repo")})
         title = "Checks are failing on %d of your pull requests" % len(failing)
         detail = "In %s. The GitHub panel lists them." % ", ".join(repos[:3])
-        items.append(github_item(title, detail, "Open", FAILING_SEARCH))
+        # The one line stands for a set of pull requests, so a different set is a change.
+        which = sorted(str(p.get("url")) for p in failing)
+        items.append(github_item(title, detail, "Open", FAILING_SEARCH, mark=which))
     else:
         for pr in failing:
             detail = "Your pull request in %s has failing checks." % pr["repo"]
@@ -196,6 +205,17 @@ def build_needs_you(agents, gh, triage, now, group_failing_above=2, touched=None
     return items
 
 
+def set_aside(needs, snoozes, now):
+    """Split the queue into what is shown and how many items the user has set aside.
+
+    ``snoozes`` is ``{id: {mark, until}}`` from snooze.py. An item is hidden
+    while its entry has the same mark and its time, if it has one, is still ahead.
+    """
+    snoozes = snoozes or {}
+    shown = [n for n in needs if not snooze.hides(snoozes.get(n["id"]), n["mark"], now)]
+    return shown, len(needs) - len(shown)
+
+
 def headline(needs, agents):
     """The one sentence at the top of the board."""
     blocking = sum(1 for n in needs if n.get("blocking"))
@@ -237,15 +257,23 @@ def assemble(
     touched=None,
     note=None,
     note_due=False,
+    snoozes=None,
 ):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
         agents, gh, triage, now, config["sources"]["github"]["group_failing_above"], touched
     )
+    everything = needs
+    needs, hidden = set_aside(everything, snoozes, now)
+    # A wait the user set aside is not announced either; it is once it comes back.
+    # The queue starts with one item per waiting session, in the lane's order.
+    shown = {n["id"] for n in needs}
+    heard = [s for s, n in zip(agents["waiting"], everything) if n["id"] in shown]
     triage = triage or {}
     repos = {s["repo"] for lane in agents.values() for s in lane if s.get("repo")}
-    # The agent may write a headline, but a blocked session always outranks it.
-    if triage.get("headline") and not agents["waiting"]:
+    # The agent may write a headline, but a blocked session always outranks it. So does
+    # anything set aside: its sentence was written about a list that is no longer the one shown.
+    if triage.get("headline") and not agents["waiting"] and not hidden:
         top = clip(triage["headline"], 120)
     else:
         top = headline(needs, agents)
@@ -253,6 +281,8 @@ def assemble(
         "generatedAt": now,
         "headline": top,
         "needsYou": needs,
+        # How many items the user hid from the queue. The headline does not count them.
+        "setAside": hidden,
         "agents": dict(agents, total=sum(len(v) for v in agents.values()), repos=len(repos)),
         "github": gh,
         "today": triage.get("today"),
@@ -288,7 +318,7 @@ def assemble(
         },
         # Waits the shell should announce, each once; null while board.notify is off.
         "notify": (
-            notifications(agents, now, config["board"]["notify_after_minutes"])
+            notifications(dict(agents, waiting=heard), now, config["board"]["notify_after_minutes"])
             if config["board"]["notify"]
             else None
         ),
@@ -319,6 +349,9 @@ def build_state(config, warnings=(), now=None):
     touched = last_touched.lookup(about, now, config, support)
     note = note_source.latest(now, support)
     note_due = note_source.due(now, config["agent"]["note_time"], support)
+    # Every item, hidden or not, so the file can drop entries for what changed or went away.
+    everything = build_needs_you(agents, gh, triage, now, sources["github"]["group_failing_above"])
+    snoozes = snooze.current(support, everything, now)
     return assemble(
-        agents, gh, triage, now, config, warnings, status, todos, touched, note, note_due
+        agents, gh, triage, now, config, warnings, status, todos, touched, note, note_due, snoozes
     )

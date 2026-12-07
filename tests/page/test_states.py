@@ -54,6 +54,8 @@ def cases(state):
     seen.add(("warnings", size(state["warnings"])))
     note = state["note"]
     seen.add(("note", "none" if note is None else "worded by the " + note["wording"]))
+    hidden = state["setAside"]
+    seen.add(("set_aside", "none" if not hidden else "some" if state["needsYou"] else "all"))
     return seen
 
 
@@ -73,6 +75,7 @@ def test_the_scenarios_cover_every_panel_and_every_empty_state(built):
     wanted |= {("can_wait", how) for how in ("not connected", "none", "few")}
     wanted |= {("warnings", "none"), ("warnings", "few")}
     wanted |= {("note", how) for how in ("none", "worded by the agent", "worded by the board")}
+    wanted |= {("set_aside", how) for how in ("none", "some", "all")}
     seen = set().union(*(cases(state) for state in built.values()))
     # needs_you, today and can_wait have no source to switch off, so only the config hides them.
     cfg, _ = config.from_dict({"board": {"panels": ["agents", "github"]}})
@@ -88,6 +91,18 @@ def test_every_scenario_is_a_whole_state_object(built):
     for name, state in built.items():
         assert set(state) == fields, name
         assert state["generatedAt"] == NOW, name
+
+
+def test_what_is_set_aside_is_gone_from_the_list_and_from_the_headline(built):
+    some, everything = built["some_set_aside"], built["all_set_aside"]
+    assert (len(some["needsYou"]), some["setAside"]) == (3, 2)
+    # The blocked session is hidden, so nothing shown is blocking, and the agent's own
+    # sentence, which was written about five things, is not used.
+    assert not any(n["blocking"] for n in some["needsYou"])
+    assert some["headline"] == "Three things need you."
+    assert some["agents"]["waiting"], "the session itself is still in the Agents panel"
+    assert (everything["needsYou"], everything["setAside"]) == ([], 5)
+    assert everything["headline"] == "Nothing needs you right now."
 
 
 def test_hostile_strings_survive_the_pipeline_to_reach_the_page(built):
