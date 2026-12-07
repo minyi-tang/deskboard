@@ -5,6 +5,10 @@
     recall <words>     search past Claude sessions (no model)
     recall --mail <words>   ask the agent to search mail instead
     brief <subject>    ask the agent for the background on one thing
+    note               write today's end-of-day note if it is due
+    note now           write it now, whatever the time
+    note show          print the last note
+    note dismiss       take the note off the board
     config             print the settings in effect, and any warnings
     doctor             check each part of the setup and say how to fix it
     login-item <on|off|status>   open the app when you log in (off by default)
@@ -12,7 +16,8 @@
     hook remove        take that hook out again
     hook status        say whether it is installed
 
-The Mac shell runs ``collect`` every few seconds and ``triage`` on a timer.
+The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
+``note`` when a collect says one is due.
 """
 
 import argparse
@@ -22,7 +27,8 @@ import sys
 import time
 
 from deskboard import __version__, board, config, doctor, login_item, paths, permission_hook, recall
-from deskboard.agent import brief, mail_search, pi, triage
+from deskboard.agent import brief, mail_search, note, pi, triage
+from deskboard.sources import note as notes
 
 
 def parser():
@@ -48,6 +54,10 @@ def parser():
     )
     b = sub.add_parser("brief", help="ask the agent for the background on one thing")
     b.add_argument("subject", nargs="+")
+    n = sub.add_parser("note", help="write, print or dismiss the end-of-day note")
+    n.add_argument(
+        "action", nargs="?", default="write", choices=("write", "now", "show", "dismiss")
+    )
     sub.add_parser("config", help="print the settings in effect")
     sub.add_parser("doctor", help="check the setup and say how to fix what is missing")
     li = sub.add_parser("login-item", help="open the app when you log in (off by default)")
@@ -119,6 +129,25 @@ def run_login_item(action, app):
     return 0
 
 
+def run_note(action, settings):
+    support = paths.support_dir()
+    now = time.time()
+    if action == "show":
+        days = notes.days(support)
+        last = notes.read(support, days[-1]) if days else None
+        print(note.as_text(last) if last else "No note has been written yet.")
+        return 0
+    if action == "dismiss":
+        try:
+            day = notes.dismiss(now, support)
+        except OSError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print("Dismissed the note for %s." % day if day else "The board is not showing a note.")
+        return 0
+    return note.run(settings, now, force=action == "now")
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     if args.command == "login-item":
@@ -148,6 +177,8 @@ def main(argv=None):
             print(str(exc), file=sys.stderr)
             return 1
         return 0
+    elif args.command == "note":
+        return run_note(args.action, settings)
     elif args.command == "doctor":
         return doctor.run(settings, warnings)
     else:

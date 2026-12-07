@@ -9,6 +9,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 | Command | When it runs | What it does |
 |---|---|---|
 | `python3 -m deskboard triage` | Every `agent.triage_minutes` (30 by default), from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
+| `python3 -m deskboard note` | Once a day at `agent.note_time` (18:00 by default), from the shell | Writes the end-of-day note: what got done, what is still open, what tomorrow starts with. The board shows it the next morning |
 | `python3 -m deskboard brief <subject>` | On demand | Gives the background on one thing: what it is, what was decided before, what is open |
 | `python3 -m deskboard recall <words>` | On demand, and inside `brief` | Searches past Claude sessions. No model. |
 | `python3 -m deskboard recall --mail <words>` | On demand | Asks Pi to search your mail and lists the matching threads: subject, sender, date and link |
@@ -33,6 +34,22 @@ Lease renewal for the office  [Sam Rivera]  2026-03-14
 ```
 
 Add `--json` for a list of objects with `subject`, `sender`, `date` and, when there is one, `url`. Whatever Pi answers is cleaned before it is printed: only those four fields, at most 10 threads, capped lengths, no control characters, and a link only when it is `https`. The exit code is 0 when the search ran (also when nothing matched), 3 when the agent is off, and 1 when Pi failed or its answer held no JSON; the reason goes to standard error.
+
+## The end-of-day note
+
+What was in flight at 6 pm is gone by 9 am, so once a day the board writes it down. `python3 -m deskboard note` writes `notes/<day>.json` in the support folder when the local time has passed `agent.note_time` and today has no note yet; the shell runs it when a collect reports that one is due.
+
+The facts are collected in Python, with no model: sessions that finished since midnight, your pull requests merged since midnight, and what the board still shows as open (Needs you in its own order, running sessions, your to-dos). So a note is written even while the agent is off, and then "tomorrow starts with" is the first three open things in the board's ranking. When the agent is on, Pi is given those facts as data and asked only for the wording: a one-sentence summary and up to three lines to start with. Its answer goes through `sources/note.py:clean` like every other model output, it cannot add to the done or open lists, and if the run fails the note keeps the board's own words.
+
+The next morning the board shows the note as one line under the headline; a click opens the whole note, and Dismiss removes it.
+
+```bash
+python3 -m deskboard note now       # write today's note now, whatever the time
+python3 -m deskboard note show      # print the last note
+python3 -m deskboard note dismiss   # take the note off the board
+```
+
+A note is only written while the app (or the command) runs after `note_time` on that day; a day the Mac was off has no note. Set `note_time = ""` for no notes at all.
 
 ## Setting it up
 
@@ -177,4 +194,4 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 
 ## Status
 
-The Pi runner, the output cleaning, the brief and the mail search are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.
+The Pi runner, the output cleaning, the brief, the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.

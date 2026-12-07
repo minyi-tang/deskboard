@@ -154,6 +154,7 @@ See [agent.md](agent.md) for setup.
 | `timeout_seconds` | `300` | Give up on a run after this long |
 | `triage_ttl_hours` | `2` | Ignore a triage older than this |
 | `triage_minutes` | `30` | Run triage this often, from 5 minutes to 1440 (a day) |
+| `note_time` | `"18:00"` | Write the end-of-day note at this local time, 24-hour `HH:MM`; `""` writes none. The note is written with `enabled = false` too, without a model |
 
 Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise it past `triage_ttl_hours`, raise that too, or the Today and Can wait panels empty out between runs.
 

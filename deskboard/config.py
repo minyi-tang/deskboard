@@ -59,6 +59,7 @@ DEFAULTS = {
         "timeout_seconds": 300.0,
         "triage_ttl_hours": 2.0,
         "triage_minutes": 30.0,
+        "note_time": "18:00",
     },
     "board": {
         "panels": list(PANELS),
@@ -79,6 +80,8 @@ DEFAULTS = {
 }
 
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+# Local time of day for the end-of-day note, 24-hour.
+CLOCK_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FONT_TYPES = (".ttf", ".otf", ".woff", ".woff2")
 FONT_MAX_BYTES = 8 * 1024 * 1024
 
@@ -173,6 +176,14 @@ def validate(config, warnings):
         if config["sources"][section][key] <= 0:
             warnings.append("sources.%s.%s must be positive" % (section, key))
             config["sources"][section][key] = DEFAULTS["sources"][section][key]
+    note_time = config["agent"]["note_time"].strip()
+    if note_time and not CLOCK_TIME.match(note_time):
+        warnings.append(
+            "agent.note_time must look like 18:00, or be empty for no note; using %s"
+            % DEFAULTS["agent"]["note_time"]
+        )
+        note_time = DEFAULTS["agent"]["note_time"]
+    config["agent"]["note_time"] = note_time
     for section, key, lowest, highest in RANGES:
         value = config[section][key]
         clamped = min(max(value, lowest), highest)

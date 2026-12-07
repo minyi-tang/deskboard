@@ -3,7 +3,8 @@
 Every state here comes out of ``board.build_state``: the session logs are
 written to a temporary folder and read by the real sources, the GitHub answer
 goes through ``github.summarize`` and its cache, the triage goes through the
-agent's ``clean``, and the to-dos are a ``todo.md``. Nothing is typed in by
+agent's ``clean``, the to-dos are a ``todo.md``, and the end-of-day note is
+composed and written by the agent's note module the evening before. Nothing is typed in by
 hand in the shape the page reads, so a state cannot drift from what the page
 is really given.
 """
@@ -14,8 +15,10 @@ import os
 from unittest import mock
 
 from deskboard import board, config
+from deskboard.agent import note as agent_note
 from deskboard.agent import triage as agent_triage
 from deskboard.sources import github
+from deskboard.sources import note as note_source
 from deskboard.sources.todo import TODO_FILE
 from deskboard.sources.triage import ERROR_FILE, TRIAGE_FILE
 from tests.conftest import NOW, assistant, event, iso, tool_result, user, write_copilot, write_log
@@ -126,6 +129,7 @@ def build(
     triage=None,
     failed=None,
     todos=(),
+    note=None,
     overrides=None,
 ):
     """Run the real pipeline over made-up inputs, in the new folder ``root``.
@@ -134,7 +138,8 @@ def build(
     is an answer fetched fifteen minutes earlier, so a failure now leaves stale
     data. ``triage`` is the agent's raw answer, or None when it never ran.
     ``failed`` is why its last run failed. ``todos`` are the open lines of the
-    user's todo.md.
+    user's todo.md. ``note`` is yesterday evening's facts and the agent's raw
+    wording for them, as ``(facts, wording)``.
     """
     projects, sessions, support = (
         os.path.join(str(root), name) for name in ("projects", "copilot", "support")
@@ -155,6 +160,11 @@ def build(
         with open(os.path.join(support, TODO_FILE), "w") as f:
             f.write("# Mine\n\n- [x] Already done\n")
             f.writelines("- [ ] %s\n" % line for line in todos)
+
+    if note is not None:
+        written = agent_note.compose(note[0], NOW - 86400, note[1])
+        os.makedirs(os.path.join(support, note_source.NOTES_DIR))
+        agent_triage.write_atomically(note_source.note_path(support, written["day"]), written)
 
     settings = copy.deepcopy(overrides or {})
     sources = settings.setdefault("sources", {})
@@ -238,6 +248,31 @@ HOSTILE_TRIAGE = {
     },
     "leftOut": HOSTILE,
 }
+# Yesterday's facts and the agent's wording for them, as the note module is given them.
+FULL_NOTE = (
+    {
+        "done": [
+            {"text": "Tidy the docs (Claude in app)", "url": PR % ("app", 9)},
+            {"text": "Merged: Add a cache (api)", "url": PR % ("api", 3)},
+            {"text": "Rename the module (Copilot in site)"},
+        ],
+        "open": [
+            {"text": "Which database should I use?", "url": PR % ("app", 7)},
+            {"text": "To-do: Call the bank"},
+        ],
+    },
+    {
+        "summary": "Two sessions finished and a pull request merged.",
+        "tomorrow": ["Answer the database question", "Call the bank"],
+    },
+)
+HOSTILE_NOTE = (
+    {
+        "done": [{"text": HOSTILE, "url": HOSTILE_LINK}, {"text": HOSTILE, "url": SCRIPT_LINK}],
+        "open": [{"text": HOSTILE, "url": HOSTILE_LINK}],
+    },
+    {"summary": HOSTILE, "tomorrow": [HOSTILE, HOSTILE], HOSTILE: HOSTILE},
+)
 # With this, state.triage is filled in: the agent is on, so the board says how its reading went.
 AGENT_ON = {"agent": {"enabled": True}}
 
@@ -266,6 +301,7 @@ def roomy(root):
         gh=answer(review=[pull("Add a cache", "api", 3)]),
         triage=FULL_TRIAGE,
         todos=["Call the bank", "Book the dentist"],
+        note=FULL_NOTE,
         overrides=AGENT_ON,
     )
 
@@ -293,6 +329,8 @@ def busy(root):
         triage=FULL_TRIAGE,
         failed="pi exited with 1: not logged in",
         todos=["Errand number %d" % n for n in range(1, 21)],
+        # Yesterday's facts with no wording: the note the board writes while the agent fails.
+        note=(FULL_NOTE[0], None),
         overrides=dict(AGENT_ON, themes=1, board={"accent": "orange"}),
     )
 
@@ -368,6 +406,7 @@ def hostile(root, per_lane):
         triage=HOSTILE_TRIAGE,
         failed=HOSTILE,
         todos=[HOSTILE] * per_lane,
+        note=HOSTILE_NOTE,
         overrides={
             HOSTILE: 1,
             "agent": {"enabled": True},

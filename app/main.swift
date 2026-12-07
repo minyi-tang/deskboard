@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var pageLoaded = false
     private var collecting = false
     private var triaging = false
+    private var noting = false
+    private var lastNoteTry = Date.distantPast
     private var loadedFonts = ""
     // Seconds between runs. The defaults match deskboard/config.py; each collect may change them.
     private var refreshEvery: TimeInterval = 20
@@ -66,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let menu = NSMenu()
         menu.addItem(withTitle: "Refresh Now", action: #selector(refresh), keyEquivalent: "r").target = self
         menu.addItem(withTitle: "Run Triage Now", action: #selector(triage), keyEquivalent: "t").target = self
+        menu.addItem(withTitle: "Write End-of-Day Note Now", action: #selector(noteNow), keyEquivalent: "").target = self
         toggleItem = menu.addItem(withTitle: "Hide Board", action: #selector(toggle), keyEquivalent: "h")
         toggleItem.target = self
         loginItem = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
@@ -145,7 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     self.note(["collectorFailed": Date().timeIntervalSince1970])
                     return
                 }
-                self.applyTimers(state["timers"] as? [String: Any])
+                let timers = state["timers"] as? [String: Any]
+                self.applyTimers(timers)
+                // The collector says when today's note is due (agent.note_time has passed and none is
+                // written). Tried at most every ten minutes, so a note that cannot be written is not
+                // a model run on every refresh.
+                if (timers?["noteDue"] as? Bool) == true, Date().timeIntervalSince(self.lastNoteTry) >= 600 {
+                    self.lastNoteTry = Date()
+                    self.endOfDayNote("write")
+                }
                 self.applyFonts((state["board"] as? [String: Any])?["fonts"] as? [String: Any])
                 self.applyNotifications(state["notify"] as? [[String: Any]])
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
@@ -293,6 +304,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
+    @objc private func noteNow() { endOfDayNote("now") }
+
+    // Runs `python3 -m deskboard note <action>`: "write" and "now" write today's end-of-day note,
+    // "dismiss" takes yesterday's off the board. The action is always one of the words written in
+    // this file, never text from the page, and the next refresh shows the result.
+    private func endOfDayNote(_ action: String) {
+        // A dismissal is a file write and must not be lost behind a note that is being written.
+        let writing = action != "dismiss"
+        guard !(writing && noting) else { return }
+        if writing { noting = true }
+        let workDir = resources
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-m", "deskboard", "note", action]
+            process.currentDirectoryURL = workDir
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { process.waitUntilExit() }
+            DispatchQueue.main.async {
+                if writing { self?.noting = false }
+                self?.refresh()
+            }
+        }
+    }
+
     @objc private func toggleLogin() {
         loginItemCommand(loginItem.state == .on ? "off" : "on")
     }
@@ -336,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             NSWorkspace.shared.open(url)
         }
         if let id = body["openSession"] as? String { openSession(id) }
+        if (body["dismissNote"] as? Bool) == true { endOfDayNote("dismiss") }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber

@@ -60,6 +60,7 @@ LOOK = """
     };
   }
   const warnings = document.getElementById('warnings');
+  const note = document.getElementById('note');
   return {
     headline: text(document.getElementById('headline')),
     synced: text(document.getElementById('synced')),
@@ -68,6 +69,8 @@ LOOK = """
       .concat(all('.right, .bottom').filter((el) => shown(el) && !all('section', el).some(shown)).map((el) => el.className)),
     // A hidden list may keep its old lines; only what shows counts.
     warnings: { shown: shown(warnings), lines: shown(warnings) ? all('li', warnings).map(text) : [], text: shown(warnings) ? text(warnings) : '' },
+    // The end-of-day note: its one line, and the whole note that opens from it.
+    note: { shown: shown(note), text: shown(note) ? text(note) : '', links: shown(note) ? all('[data-url]', note).map((el) => el.dataset.url) : [] },
     planted: all('.pwned').map((el) => el.outerHTML.slice(0, 160)),
     handlers: all('*').filter((el) => [...el.attributes].some((a) => /^on/i.test(a.name))).map((el) => el.outerHTML.slice(0, 160)),
     scripts: document.scripts.length,

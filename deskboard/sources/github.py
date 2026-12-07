@@ -6,6 +6,7 @@ refresh every few seconds without calling GitHub each time. When a fetch
 fails, the last good answer is kept and marked with ``error``.
 """
 
+import datetime
 import json
 import os
 import subprocess
@@ -30,8 +31,14 @@ query {
     issueCount
     nodes { ... on Issue { title url createdAt repository { name nameWithOwner } } }
   }
+  merged: search(query: "is:pr is:merged author:@me merged:>=SINCE", type: ISSUE, first: 30) {
+    nodes { ... on PullRequest { title url createdAt mergedAt repository { name nameWithOwner } } }
+  }
 }
 """
+# GitHub reads the date in UTC. Two days back covers "today" in every time zone; the
+# end-of-day note keeps only what was merged since local midnight.
+MERGED_SINCE_SECONDS = 2 * 86400
 
 RED = ("FAILURE", "ERROR")
 
@@ -49,6 +56,16 @@ def rollup_of(node):
     commits = (node.get("commits") or {}).get("nodes") or [{}]
     commit = (commits[-1] or {}).get("commit") or {}
     return (commit.get("statusCheckRollup") or {}).get("state")
+
+
+def merged_item(node):
+    return dict(item(node), mergedAt=parse_ts(node.get("mergedAt")))
+
+
+def query(now):
+    """The GraphQL query, asking for pull requests merged in the last two days."""
+    since = datetime.datetime.fromtimestamp(now - MERGED_SINCE_SECONDS, datetime.timezone.utc)
+    return QUERY.replace("SINCE", since.strftime("%Y-%m-%d"))
 
 
 def summarize(data, now):
@@ -77,6 +94,8 @@ def summarize(data, now):
         "reviewRequestedCount": data["review"]["issueCount"],
         "assigned": [item(n) for n in data["assigned"]["nodes"] if n],
         "assignedCount": data["assigned"]["issueCount"],
+        # Not drawn in the GitHub panel: the end-of-day note lists what was merged today.
+        "merged": [merged_item(n) for n in (data.get("merged") or {}).get("nodes") or [] if n],
     }
 
 
@@ -85,7 +104,7 @@ def fetch(now):
     # The board starts from Finder, where PATH lacks Homebrew.
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + env.get("PATH", "/usr/bin:/bin")
     out = subprocess.run(
-        ["gh", "api", "graphql", "-f", "query=" + QUERY],
+        ["gh", "api", "graphql", "-f", "query=" + query(now)],
         capture_output=True,
         text=True,
         timeout=25,

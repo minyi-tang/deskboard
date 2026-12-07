@@ -185,6 +185,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "canWait",
         "leftOut",
         "triage",
+        "note",
         "sources",
         "board",
         "timers",
@@ -199,7 +200,8 @@ def test_assemble_fills_every_field_the_page_reads():
         "accent": "#D97757",
         "fonts": {"sans": None, "serif": None},
     }
-    assert state["timers"] == {"refreshSeconds": 20.0, "triageMinutes": 30.0}
+    assert state["timers"] == {"refreshSeconds": 20.0, "triageMinutes": 30.0, "noteDue": False}
+    assert state["note"] is None
     assert state["notify"] is None
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
@@ -322,7 +324,7 @@ def test_timers_carry_the_configured_intervals_to_the_shell():
     )
     state = board.assemble(EMPTY, {}, None, NOW, cfg, warnings)
     # The shell only ever sees validated values: the too-short triage interval is raised.
-    assert state["timers"] == {"refreshSeconds": 60.0, "triageMinutes": 5.0}
+    assert state["timers"] == {"refreshSeconds": 60.0, "triageMinutes": 5.0, "noteDue": False}
     assert state["warnings"] == ["agent.triage_minutes must be between 5 and 1440; using 5"]
 
 
