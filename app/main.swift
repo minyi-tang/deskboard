@@ -3,6 +3,7 @@
 // the JSON printed by `python3 -m deskboard collect` on a timer (board.refresh_seconds).
 
 import Cocoa
+import UserNotifications
 import WebKit
 
 final class BoardWindow: NSWindow {
@@ -10,7 +11,8 @@ final class BoardWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate,
+                         UNUserNotificationCenterDelegate {
     private var window: BoardWindow!
     private var web: WKWebView!
     private var statusItem: NSStatusItem!
@@ -25,6 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // Seconds between runs. The defaults match deskboard/config.py; each collect may change them.
     private var refreshEvery: TimeInterval = 20
     private var triageEvery: TimeInterval = 30 * 60
+    // Waits already announced, by the key the state gave them. Kept across launches, so a
+    // restart does not announce a wait a second time.
+    private var notified = UserDefaults.standard.stringArray(forKey: "notifiedWaits") ?? []
+    // What macOS said the last time a notification was wanted; written to last-render.json.
+    private var notifyStatus = "off"
 
     private let resources = Bundle.main.resourceURL!
     private let support = FileManager.default.homeDirectoryForCurrentUser
@@ -67,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Quit Deskboard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
         loginItemCommand("status")
+
+        // Set at launch, so a click on a notification that starts the app still reaches it.
+        notificationCenter?.delegate = self
 
         scheduleRefresh()
         scheduleTriage()
@@ -137,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 }
                 self.applyTimers(state["timers"] as? [String: Any])
                 self.applyFonts((state["board"] as? [String: Any])?["fonts"] as? [String: Any])
+                self.applyNotifications(state["notify"] as? [[String: Any]])
                 self.web.evaluateJavaScript("window.render(\(json))", completionHandler: nil)
             }
         }
@@ -191,6 +202,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
            let json = String(data: payload, encoding: .utf8) {
             web.evaluateJavaScript("window.setFonts(\(json))", completionHandler: nil)
         }
+    }
+
+    // UNUserNotificationCenter needs an app bundle with an identifier and raises without one,
+    // which is the case when the binary is run outside Deskboard.app.
+    private var notificationCenter: UNUserNotificationCenter? {
+        Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
+    }
+
+    // Posts one notification for each wait the state names (board.notify in config.toml; the
+    // list is null while that is off). Which sessions are due, and the words, are decided in
+    // deskboard/board.py. The shell adds only the memory: a key is posted once, ever. macOS asks
+    // for permission the first time the list is not null, so the question comes when the
+    // setting is turned on and not an hour later. No sound: the banner is interruption enough.
+    private func applyNotifications(_ items: [[String: Any]]?) {
+        guard let items = items else { notifyStatus = "off"; return }
+        guard let center = notificationCenter else { notifyStatus = "unavailable: not an app bundle"; return }
+        center.requestAuthorization(options: [.alert]) { [weak self] granted, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // Not allowed is not remembered as announced: a wait still due when the user
+                // allows notifications in System Settings is announced then.
+                guard granted else {
+                    self.notifyStatus = "not allowed" + (error.map { ": \($0.localizedDescription)" } ?? "")
+                    return
+                }
+                self.notifyStatus = "allowed"
+                for item in items {
+                    guard let key = item["key"] as? String, !key.isEmpty, !self.notified.contains(key),
+                          let title = item["title"] as? String else { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = title
+                    content.body = item["body"] as? String ?? ""
+                    content.userInfo = ["session": item["session"] as? String ?? "",
+                                        "url": item["url"] as? String ?? ""]
+                    self.notified = Array((self.notified + [key]).suffix(500))
+                    UserDefaults.standard.set(self.notified, forKey: "notifiedWaits")
+                    center.add(UNNotificationRequest(identifier: key, content: content, trigger: nil)) { error in
+                        guard let error = error else { return }
+                        DispatchQueue.main.async { self.notifyStatus = "failed: \(error.localizedDescription)" }
+                    }
+                }
+            }
+        }
+    }
+
+    // Deskboard never has a window in front, but as the app that posted it is asked anyway.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list])
+    }
+
+    // A click opens what the board's Open button opens: the session in the Claude app, or
+    // else its https link. Both go through the same checks as a click on the page.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            if let id = info["session"] as? String, !id.isEmpty {
+                openSession(id)
+            } else if let link = info["url"] as? String, let url = URL(string: link), url.scheme == "https" {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        done()
     }
 
     // Runs the Pi triage agent. The command exits at once unless [agent] is enabled in config.toml,
@@ -264,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
+            record["notifications"] = notifyStatus
             note(record)
         }
     }

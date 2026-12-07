@@ -179,6 +179,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "sources",
         "board",
         "timers",
+        "notify",
         "warnings",
     }
     assert (state["agents"]["total"], state["agents"]["repos"]) == (4, 2)
@@ -190,6 +191,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "fonts": {"sans": None, "serif": None},
     }
     assert state["timers"] == {"refreshSeconds": 20.0, "triageMinutes": 30.0}
+    assert state["notify"] is None
     assert state["warnings"] == ["a warning"]
     assert state["today"] is None
     assert state["triage"] is None
@@ -313,6 +315,95 @@ def test_timers_carry_the_configured_intervals_to_the_shell():
     # The shell only ever sees validated values: the too-short triage interval is raised.
     assert state["timers"] == {"refreshSeconds": 60.0, "triageMinutes": 5.0}
     assert state["warnings"] == ["agent.triage_minutes must be between 5 and 1440; using 5"]
+
+
+def notifying(**board_settings):
+    cfg, _ = config.from_dict({"board": dict({"notify": True}, **board_settings)})
+    return cfg
+
+
+def test_nothing_is_announced_unless_notifications_are_switched_on():
+    long_wait = dict(EMPTY, waiting=[waiting(since=NOW - 6 * 3600)])
+    cfg, _ = config.from_dict({})
+    assert board.assemble(long_wait, {}, None, NOW, cfg)["notify"] is None
+    # On, with nobody waiting long enough: an empty list, which is not the same as off.
+    short_wait = dict(EMPTY, waiting=[waiting(since=NOW - 29 * 60)])
+    assert board.assemble(short_wait, {}, None, NOW, notifying())["notify"] == []
+    assert board.assemble(EMPTY, {}, None, NOW, notifying())["notify"] == []
+
+
+def test_a_session_is_announced_once_it_has_waited_the_configured_time():
+    agents = dict(EMPTY, waiting=[dict(waiting(since=NOW - 1800), tool="Copilot")])
+    state = board.assemble(agents, {}, None, NOW, notifying())
+    assert [(n["title"], n["body"]) for n in state["notify"]] == [
+        ("Copilot has waited 30 min for you", "Set up storage")
+    ]
+    assert board.assemble(agents, {}, None, NOW - 1, notifying())["notify"] == []
+    # The threshold is the user's setting.
+    assert board.assemble(agents, {}, None, NOW, notifying(notify_after_minutes=31))["notify"] == []
+    sooner = board.assemble(agents, {}, None, NOW - 1500, notifying(notify_after_minutes=5))
+    assert sooner["notify"][0]["title"] == "Copilot has waited 5 min for you"
+
+
+def test_the_key_names_one_wait_so_the_shell_can_post_it_once():
+    first = dict(waiting(since=NOW - 3600), id="a")
+    other = dict(waiting(since=NOW - 3600), id="b")
+
+    def keys(sessions, now=NOW):
+        state = board.assemble(dict(EMPTY, waiting=sessions), {}, None, now, notifying())
+        return [n["key"] for n in state["notify"]]
+
+    (key,) = keys([first])
+    assert len(key) == 32 and set(key) <= set("0123456789abcdef")
+    # The same wait keeps its key on every later collect, however long it lasts.
+    assert keys([first], NOW + 20) == keys([first], NOW + 7200) == [key]
+    # Another session, or the same session asking again later, is another wait.
+    assert len({key, *keys([other]), *keys([dict(first, since=NOW - 1900)])}) == 3
+
+
+def test_a_notification_says_who_and_how_long_and_nothing_the_agent_wrote():
+    secret = "Should I rotate the key sk-live-123 for dana@example.com?"
+    session = dict(waiting(ask=secret, repo="payroll", since=NOW - 3600), title="T" * 200)
+    state = board.assemble(dict(EMPTY, waiting=[session]), {}, None, NOW, notifying())
+    (note,) = state["notify"]
+    assert set(note) == {"key", "title", "body", "session", "url"}
+    assert note["title"] == "Claude has waited 1 h for you"
+    assert note["body"] == "T" * 79 + "…"
+    assert "sk-live" not in str(note) and "payroll" not in str(note)
+
+
+def test_clicking_a_notification_opens_only_what_the_board_would_open():
+    pr = "https://github.com/me/app/pull/1"
+    old = NOW - 3600
+    sessions = [
+        dict(waiting(url=pr, since=old), session=SESSION),
+        dict(waiting(url="claude://resume?session=x", since=old), session="../../etc"),
+    ]
+    state = board.assemble(dict(EMPTY, waiting=sessions), {}, None, NOW, notifying())
+    assert [(n["session"], n["url"]) for n in state["notify"]] == [(SESSION, pr), (None, None)]
+    # A wait with no usable start is never announced: there is nothing to measure it from.
+    undated = dict(EMPTY, waiting=[dict(waiting(), since="yesterday"), {"id": "x"}])
+    assert board.notifications(undated, NOW, 30) == []
+
+
+def test_build_state_names_a_long_wait_from_a_real_log(projects, support, settings):
+    ask = ("t1", "AskUserQuestion", {"questions": [{"question": "Postgres or SQLite?"}]})
+    write_log(
+        projects,
+        SESSION,
+        [
+            user(NOW - 4000, "set up storage", cwd="/Users/me/code/app"),
+            assistant(NOW - 3600, tools=[ask], stop="tool_use"),
+        ],
+        mtime=NOW - 3600,
+    )
+    settings["sources"]["github"]["enabled"] = False
+    assert board.build_state(settings, now=NOW)["notify"] is None
+    settings["board"]["notify"] = True
+    (note,) = board.build_state(settings, now=NOW)["notify"]
+    assert note["title"] == "Claude has waited 1 h for you"
+    assert note["session"] == SESSION
+    assert "Postgres" not in str(note)
 
 
 def test_config_mistakes_reach_the_page_as_short_plain_lines():

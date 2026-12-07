@@ -6,6 +6,7 @@ with the page (web/index.html), documented in docs/architecture.md under
 change with it.
 """
 
+import hashlib
 import time
 
 from deskboard import paths
@@ -58,6 +59,34 @@ def agent_items(agents, now):
             }
         )
     return items
+
+
+def notifications(agents, now, after_minutes):
+    """One entry per session that has waited on the user for ``after_minutes`` or longer.
+
+    The shell posts each ``key`` once and remembers it, so the key names the wait, not
+    the session: the same session asking again later is a new wait. The text is the
+    tool, the wait and the session's title only. What the agent asked, and where, stay
+    on the board: a notification shows on the lock screen and in screen sharing.
+    """
+    due = []
+    for s in agents["waiting"]:
+        since = s.get("since")
+        if not isinstance(since, (int, float)) or now - since < after_minutes * 60:
+            continue
+        wait = "%s\n%d" % (s.get("id"), int(since))
+        due.append(
+            {
+                "key": hashlib.sha256(wait.encode("utf-8", "replace")).hexdigest()[:32],
+                "title": "%s has waited %s for you"
+                % (s.get("tool") or "Claude", minutes(now - since)),
+                "body": clip(s.get("title"), 80),
+                # A click opens what the board's Open button opens, by the same two rules.
+                "session": claude_sessions.openable(s.get("session")),
+                "url": https(s.get("url")),
+            }
+        )
+    return due
 
 
 def triage_items(triage):
@@ -196,6 +225,12 @@ def assemble(agents, gh, triage, now, config, warnings=(), triage_status=None, t
             "refreshSeconds": config["board"]["refresh_seconds"],
             "triageMinutes": config["agent"]["triage_minutes"],
         },
+        # Waits the shell should announce, each once; null while board.notify is off.
+        "notify": (
+            notifications(agents, now, config["board"]["notify_after_minutes"])
+            if config["board"]["notify"]
+            else None
+        ),
         # One line each on the page: a long parser message or path must not flood it.
         "warnings": [clip(w, WARNING_CHARS) for w in warnings if w],
     }

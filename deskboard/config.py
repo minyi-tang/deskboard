@@ -67,6 +67,8 @@ DEFAULTS = {
         "sans_font": "",
         "serif_font": "",
         "refresh_seconds": 20.0,
+        "notify": False,
+        "notify_after_minutes": 30.0,
     },
     "recall": {
         "window_days": 30.0,
@@ -86,6 +88,9 @@ INTERVALS = (
     ("board", "refresh_seconds", 5.0, 3600.0),
     ("agent", "triage_minutes", 5.0, 1440.0),
 )
+# Other numbers with a range. A notification is an interruption: the floor keeps one from
+# firing the moment an agent asks, and past a day a session has left the Waiting lane anyway.
+RANGES = INTERVALS + (("board", "notify_after_minutes", 1.0, 1440.0),)
 
 
 def font_file(value, name, warnings):
@@ -167,7 +172,7 @@ def validate(config, warnings):
         if config["sources"][section][key] <= 0:
             warnings.append("sources.%s.%s must be positive" % (section, key))
             config["sources"][section][key] = DEFAULTS["sources"][section][key]
-    for section, key, lowest, highest in INTERVALS:
+    for section, key, lowest, highest in RANGES:
         value = config[section][key]
         clamped = min(max(value, lowest), highest)
         if clamped != value:

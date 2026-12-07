@@ -50,6 +50,8 @@ accent = "#D97757"           # the "waiting on you" colour
 sans_font = ""               # labels, lists and numbers
 serif_font = ""              # the headline and item titles
 refresh_seconds = 20         # collect and redraw this often (5 to 3600)
+notify = false               # true: one macOS notification per session that waited too long
+notify_after_minutes = 30    # how long a session waits on you before that (1 to 1440)
 
 [recall]
 window_days = 30             # how far back session search looks
