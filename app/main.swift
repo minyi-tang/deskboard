@@ -260,11 +260,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let link = body["open"] as? String, let url = URL(string: link), url.scheme == "https" {
             NSWorkspace.shared.open(url)
         }
+        if let id = body["openSession"] as? String { openSession(id) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
             note(record)
         }
+    }
+
+    // Opens one Claude session in the Claude desktop app, through its claude://resume link. The page
+    // sends only a session id: it must parse as a UUID, the link is built here from the parsed value,
+    // and it is handed to the Claude app by bundle identifier, never to whatever else claims claude://.
+    // Without the Claude app this does nothing.
+    private func openSession(_ id: String) {
+        guard id.count == 36, let session = UUID(uuidString: id) else { return }
+        var link = URLComponents()
+        link.scheme = "claude"
+        link.host = "resume"
+        link.queryItems = [URLQueryItem(name: "session", value: session.uuidString.lowercased())]
+        guard let url = link.url,
+              let claude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop")
+        else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration())
     }
 
     // Leaves a small record of the last render so a broken board can be diagnosed from a terminal.

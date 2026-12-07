@@ -106,8 +106,8 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .row .where { font-size: 13px; line-height: 18px; color: var(--text-3); }
 .row .where.alert { color: var(--text); }
 .row .time { font-size: 13px; color: var(--text-3); }
-[data-url] { cursor: pointer; }
-[data-url]:hover .name, [data-url]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
+[data-url], [data-session] { cursor: pointer; }
+[data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
 
 /* Today */
 .now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(214,226,245,0.13); border-radius: 14px; }
@@ -157,7 +157,15 @@ let state = null;
 // Everything from the state file is untrusted text (session titles, PR titles, mail subjects).
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
-const urlAttr = (u) => (safeUrl(u) ? ' data-url="' + esc(safeUrl(u)) + '" tabindex="0" role="link"' : '');
+// A session id is all the page ever names; the shell checks it again and builds the link to the session itself.
+const safeSession = (id) => (typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : '');
+// Where a click goes: the session when there is one to open, else the https link, else nowhere.
+const target = (url, session) => (safeSession(session) ? ' data-session="' + safeSession(session) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
+const linkAttr = (t) => (t ? t + ' tabindex="0" role="link"' : '');
+const urlAttr = (u) => linkAttr(target(u));
+// A waiting session opens the session, where the answer goes. The others keep their pull request link when they have one.
+const waitAttr = (s) => linkAttr(target(s.url, s.session));
+const sessionAttr = (s) => linkAttr(target(s.url) || target('', s.session));
 const mins = (sec) => { const m = Math.max(1, Math.floor(sec / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day' : ' days') : Math.floor(d / 7) + ' weeks'; };
@@ -175,12 +183,12 @@ function renderNeeds(items) {
   const name = SOURCE_NAMES[first.source] || 'Other';
   html += '<div class="featured"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div></div>'
-    + (safeUrl(first.url) ? '<div><button class="' + (first.blocking ? 'go' : '') + '" data-url="' + esc(first.url) + '">' + esc(first.action || 'Open') + '</button></div>' : '') + '</div>';
+    + (target(first.url, first.session) ? '<div><button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button></div>' : '') + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     html += '<div class="need"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail two-lines">' + esc(n.detail) + '</div></div>'
-      + (safeUrl(n.url) ? '<button data-url="' + esc(n.url) + '">' + esc(n.action || 'Open') + '</button>' : '<span></span>') + '</div>';
+      + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '<span></span>') + '</div>';
   }
   if (items.length > cap) html += '<div class="more">' + (items.length - cap) + ' more after these.</div>';
   el.innerHTML = html;
@@ -205,20 +213,20 @@ function renderAgents(a, now) {
   const step = (s) => (s.total ? 'step ' + s.step + ' of ' + s.total : '');
 
   const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
-    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
-    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
     'Nothing is waiting on you.');
 
   const running = lane('running', 'Running', () => '<span class="dot run" aria-hidden="true"></span>', a.running, 7,
-    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
+    (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
       + '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span></div>',
-    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([s.repo || s.tool, quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
+    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([s.repo || s.tool, quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
     'No agents are running.');
 
   const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
-    (s) => '<div class="card"' + urlAttr(s.url) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
+    (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
       + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
-    (s) => '<div class="row"' + urlAttr(s.url) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note || s.repo || s.tool) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note || s.repo || s.tool) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
     'Nothing finished in the last few hours.');
 
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
@@ -325,8 +333,14 @@ function open(url) {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
   if (bridge) bridge.postMessage({ open: url }); else window.open(url, '_blank', 'noopener');
 }
-document.addEventListener('click', (e) => { const t = e.target.closest('[data-url]'); if (t) open(t.dataset.url); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url]')) open(e.target.dataset.url); });
+// Only the Mac shell can open a session; in a plain browser the click does nothing.
+function openSession(id) {
+  const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+  if (bridge && safeSession(id)) bridge.postMessage({ openSession: id });
+}
+const follow = (t) => (t.dataset.session ? openSession(t.dataset.session) : open(t.dataset.url));
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-url], [data-session]'); if (t) follow(t); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url], [data-session]')) follow(e.target); });
 
 // Tell the shell what actually reached the screen, so a broken render is detectable.
 function report() {

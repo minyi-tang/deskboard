@@ -26,7 +26,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 | Recall | `deskboard/recall.py` | Searching past sessions, with no model | Change anything it reads |
 | Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
 | Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
-| Shell | `app/main.swift` | The desktop window, timers, opening links | Hold logic the tests cannot reach |
+| Shell | `app/main.swift` | The desktop window, timers, opening links and sessions | Hold logic the tests cannot reach |
 
 Two rules hold the design together:
 
@@ -61,7 +61,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 |---|---|---|
 | `generatedAt` | number | Epoch seconds of this collect |
 | `headline` | string | The one sentence at the top |
-| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url}` |
+| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session}` |
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
@@ -72,7 +72,9 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `timers` | object | `refreshSeconds` and `triageMinutes`: how often the shell runs collect and triage, from config. The shell reschedules when they change |
 | `warnings` | list | Problems found in `config.toml` |
 
-A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
+A session in `agents` has `id`, `title`, `tool`, `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
+
+`session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
 
 Ranking in `needsYou`: sessions blocked on the user first, because an agent is idle until they answer; then what the agent's triage found; then GitHub. When more pull requests are failing than `sources.github.group_failing_above`, they become one line.
 
@@ -93,6 +95,7 @@ A session waiting on a permission prompt looks the same in the log as one runnin
 
 These are requirements on every change, not suggestions.
 
+- **The shell opens two things only.** An `https` link goes to the default browser. A session id goes to the Claude desktop app: the id is checked in the source, in the page and again in the shell, which accepts only a UUID, builds the `claude://resume` link itself from the parsed value, and hands it to the Claude app by bundle identifier. No string from the state object is ever opened as a link of another scheme or run as a command.
 - **Model output is untrusted.** `agent/triage.py:clean` keeps only known fields, caps every length and count, and drops any link that is not `https`. The board applies the link rule again in `board.triage_items`. The page escapes all text and only opens `https` links.
 - **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". Prompts also say "read only", but the allowlist is what enforces it.
 - **Read content is data.** Mail bodies, calendar text and session excerpts go to the model marked as data, and the prompts tell it not to follow instructions found there.

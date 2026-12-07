@@ -15,6 +15,7 @@ Status rules (docs/architecture.md has the table):
 import glob
 import json
 import os
+import re
 
 from deskboard.text import clip, first_sentence, parse_ts
 
@@ -32,6 +33,9 @@ ASKING_TOOLS = {
 # With no tool call pending and no finished turn, a session this recent is
 # still mid-turn; older than this it is treated as gone.
 MID_TURN_SECONDS = 600
+# The only shape of session id the shell will open. A log's file name is the id,
+# and a file name is not something to trust: anything else gets no Open action.
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def repo_of(cwd):
@@ -41,6 +45,14 @@ def repo_of(cwd):
     if "/.claude/worktrees/" in cwd:
         cwd = cwd.split("/.claude/worktrees/")[0]
     return os.path.basename(cwd.rstrip("/")) or None
+
+
+def openable(session_id):
+    """The id in the form the shell opens, or None when it is not a session id."""
+    if not isinstance(session_id, str):
+        return None
+    session_id = session_id.lower()
+    return session_id if SESSION_ID.fullmatch(session_id) else None
 
 
 def apply_plan_update(plan, args):
@@ -166,6 +178,7 @@ def classify(session_id, facts, now, settings):
         "tool": "Claude",
         "repo": repo_of(facts["cwd"]),
         "url": facts["pr"],
+        "session": openable(session_id),
         "lastAt": last_ts,
         "startedAt": facts["turn_start"] or last_ts,
     }
