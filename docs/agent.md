@@ -11,6 +11,7 @@ What Deskboard adds on top of Pi is narrow on purpose: prompts, a tool allowlist
 | `python3 -m deskboard triage` | Every `agent.triage_minutes` (30 by default), from the shell | Reads mail and calendar, writes `triage.json`: what needs you, what can wait, your day |
 | `python3 -m deskboard note` | Once a day at `agent.note_time` (18:00 by default), from the shell | Writes the end-of-day note: what got done, what is still open, what tomorrow starts with. The board shows it the next morning |
 | `python3 -m deskboard brief <subject>` | On demand | Gives the background on one thing: what it is, what was decided before, what is open |
+| `python3 -m deskboard brief --item <id>` | When you click "What is this?" on a Needs you item, from the shell | The same for that item, printed as JSON and kept in `briefs/` for 24 hours, so asking again does not run Pi |
 | `python3 -m deskboard recall <words>` | On demand, and inside `brief` | Searches past Claude sessions. No model. |
 | `python3 -m deskboard recall --mail <words>` | On demand | Asks Pi to search your mail and lists the matching threads: subject, sender, date and link |
 | `python3 -m deskboard doctor` | On demand | Checks Python, `gh`, Pi, its provider login and its MCP servers. No model. |
@@ -194,4 +195,4 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 
 ## Status
 
-The Pi runner, the output cleaning, the brief, the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.
+The Pi runner, the output cleaning, the brief (from the command line and from the board), the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.

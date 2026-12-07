@@ -151,6 +151,17 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .touched[hidden] { display: none; }
 .featured .touched { margin-top: 6px; }
 .more { margin-top: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.need[hidden] { display: none; }
+/* "What is this?": a text action beside Open. The brief opens inside its item, in a box that scrolls
+   rather than grows; the rows that no longer fit under it are hidden and counted, never cut. */
+.acts { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.featured .acts { flex-direction: row; align-items: center; gap: 16px; }
+button.ask { height: auto; padding: 0; border-radius: 4px; background: none; color: var(--text-3); font: 400 13px/18px var(--sans); }
+button.ask:hover, button.ask[aria-expanded="true"] { background: none; color: var(--text); }
+.brief { flex: none; max-height: 164px; overflow-y: auto; padding: 10px 12px; border-radius: 12px; background: rgba(var(--glass),0.08);
+  font-size: 13px; line-height: 18px; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.brief.dim { color: var(--text-3); }
+.need .brief { grid-column: 2 / -1; margin-top: 12px; }
 
 /* Agents */
 .lanes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.2fr 1.15fr 0.9fr; }
@@ -276,8 +287,69 @@ function touchedLine(n, now) {
   return 'Last touched ' + day + ' in ' + t.title.trim() + (typeof t.repo === 'string' && t.repo.trim() ? ', ' + t.repo.trim() : '');
 }
 
+// Briefs: the agent's background on one Needs you item, asked for with "What is this?". The page names the
+// item by its id and nothing else; the shell answers through window.showBrief. One brief is open at a time.
+const safeBrief = (id) => (typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? id : '');
+const BRIEF_CHARS = 1200;
+const BRIEF_NOTES = {
+  loading: 'Asking the agent. This can take a minute.',
+  off: 'The agent is off, so there is no brief. Set enabled = true under [agent] in config.toml.',
+  gone: 'This item is no longer on the board.',
+  shell: 'Briefs are made by the Deskboard app.',
+};
+const briefs = {};
+let openBrief = '';
+const askButton = (n) => (safeBrief(n.id) ? '<button class="ask" data-brief="' + n.id + '" aria-expanded="' + (openBrief === n.id) + '">What is this?</button>' : '');
+const briefBox = (n) => (safeBrief(n.id) && openBrief === n.id && briefs[n.id] ? '<div class="brief" data-for="' + n.id + '" role="status"></div>' : '');
+// The brief is a model's words about mail: set with textContent, never as HTML.
+function fillBrief(el, scrolled) {
+  const box = el.querySelector('.brief');
+  if (!box) return;
+  const b = briefs[openBrief];
+  box.textContent = b.status === 'ok' ? b.text : BRIEF_NOTES[b.status] || (b.text ? 'No brief: ' + b.text : 'The brief could not be made.');
+  box.classList.toggle('dim', b.status !== 'ok');
+  box.scrollTop = scrolled;
+}
+// Fit the panel: last-touched lines give way first (fitTouched). Then, to make room for an open brief,
+// rows are hidden from the bottom until the panel fits, and counted with the rest.
+function fitNeeds() {
+  const el = document.getElementById('needs'), more = el.querySelector('.more');
+  if (!more || !state) return;
+  const rows = [...el.querySelectorAll('.need')];
+  for (const r of rows) r.hidden = false;
+  fitTouched();
+  const spare = rows.filter((r) => !r.querySelector('.brief'));
+  const say = () => { const left = (state.needsYou || []).length - 1 - rows.filter((r) => !r.hidden).length; more.hidden = left <= 0; more.textContent = left + ' more after these.'; };
+  say();
+  while (el.querySelector('.brief') && el.scrollHeight > el.clientHeight + 1 && spare.length) { spare.pop().hidden = true; say(); }
+}
+function askBrief(id) {
+  if (!safeBrief(id) || !state) return;
+  openBrief = openBrief === id ? '' : id;
+  const had = briefs[id];
+  // A brief already here, or on its way, is shown again without asking. A failure is asked again.
+  if (openBrief && !(had && (had.status === 'ok' || had.status === 'loading'))) {
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
+    briefs[id] = { status: bridge ? 'loading' : 'shell', text: '' };
+    if (bridge) bridge.postMessage({ brief: id });
+  }
+  renderNeeds(state.needsYou || [], Date.now() / 1000);
+  const again = document.querySelector('[data-brief="' + id + '"]');
+  if (again) again.focus();
+}
+// Called by the Mac shell with {id, status, text} for a brief the page asked for.
+window.showBrief = function (found) {
+  const id = found && safeBrief(found.id);
+  if (!id || !briefs[id]) return;
+  const text = typeof found.text === 'string' ? found.text.slice(0, BRIEF_CHARS).trim() : '';
+  briefs[id] = { status: ['off', 'gone'].includes(found.status) || (found.status === 'ok' && text) ? found.status : 'error', text: text };
+  if (state) { renderNeeds(state.needsYou || [], Date.now() / 1000); report(); }
+};
+
 function renderNeeds(items, now) {
   const el = document.getElementById('needs');
+  const was = el.querySelector('.brief[data-for="' + openBrief + '"]');
+  const scrolled = was ? was.scrollTop : 0;
   let html = '<div class="head"><h2>Needs you</h2><span class="sub">' + (items.length ? 'Most urgent first' : '') + '</span></div>';
   if (!items.length) {
     el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">Agents, pull requests and connected inboxes are all quiet.</div></div></div>';
@@ -290,18 +362,20 @@ function renderNeeds(items, now) {
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + '</div>'
-    + (target(first.url, first.session) ? '<div><button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button></div>' : '') + '</div>';
+    + (target(first.url, first.session) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
+    + briefBox(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     const last = touched(n);
     html += '<div class="need"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + '</div>'
-      + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '<span></span>') + '</div>';
+      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + '</div>';
   }
-  if (items.length > cap) html += '<div class="more">' + (items.length - cap) + ' more after these.</div>';
+  html += '<div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>';
   el.innerHTML = html;
   el.querySelectorAll('.touched').forEach((node, i) => { node.textContent = lines[i]; node.title = lines[i]; });
-  fitTouched();
+  fillBrief(el, scrolled);
+  fitNeeds();
 }
 // A last-touched line is extra: it must never push anything else out of the panel. When the panel is full,
 // lines are hidden from the bottom up, and only those whose room is really needed.
@@ -593,6 +667,7 @@ document.getElementById('note-dismiss').addEventListener('click', () => {
 });
 document.addEventListener('click', (e) => { const n = document.querySelector('#note details'); if (!n.contains(e.target)) n.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('#note details').open = false; });
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-brief]'); if (t) askBrief(t.dataset.brief); });
 // The warnings list closes on a click anywhere else, or on Escape.
 document.addEventListener('click', (e) => { const w = document.getElementById('warnings'); if (!w.contains(e.target)) w.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('warnings').open = false; });
@@ -609,7 +684,7 @@ function report() {
 function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
 // With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
 function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
-addEventListener('resize', () => { fit(); size(); fitTodos(); fitTouched(); });
+addEventListener('resize', () => { fit(); size(); fitTodos(); fitNeeds(); });
 fit(); size();
 setInterval(paint, 30000);
 

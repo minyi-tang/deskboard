@@ -5,6 +5,7 @@
     recall <words>     search past Claude sessions (no model)
     recall --mail <words>   ask the agent to search mail instead
     brief <subject>    ask the agent for the background on one thing
+    brief --item <id>  the same for one Needs you item, as JSON, kept for next time
     note               write today's end-of-day note if it is due
     note now           write it now, whatever the time
     note show          print the last note
@@ -53,7 +54,12 @@ def parser():
         help="search mail instead of sessions; needs the agent (see docs/agent.md)",
     )
     b = sub.add_parser("brief", help="ask the agent for the background on one thing")
-    b.add_argument("subject", nargs="+")
+    b.add_argument("subject", nargs="*")
+    b.add_argument(
+        "--item",
+        metavar="ID",
+        help="brief the Needs you item with this id and print JSON; the Mac shell uses this",
+    )
     n = sub.add_parser("note", help="write, print or dismiss the end-of-day note")
     n.add_argument(
         "action", nargs="?", default="write", choices=("write", "now", "show", "dismiss")
@@ -170,7 +176,21 @@ def main(argv=None):
         else:
             print_recall(results)
         return 0
+    elif args.command == "brief" and args.item:
+        # What the Mac shell runs for "What is this?". The board is collected again to
+        # find the item, so the subject comes from the sources and never from the page.
+        found = brief.for_item(
+            args.item,
+            settings,
+            lambda: board.build_state(settings, warnings)["needsYou"],
+            config_path=args.config,
+        )
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "ok" else 1
     elif args.command == "brief":
+        if not args.subject:
+            print("brief needs a subject, or --item <id>", file=sys.stderr)
+            return 2
         try:
             print(brief.run(" ".join(args.subject), settings, config_path=args.config))
         except pi.PiError as exc:

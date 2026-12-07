@@ -42,6 +42,7 @@ Two rules hold the design together:
 3. The JSON it prints is handed to `window.render(state)` in the page.
 4. When `board.fonts` names font files, the shell reads them and calls `window.setFonts` with their contents as data URLs, once per change. The page itself can only read its own folder.
 5. Separately, every `agent.triage_minutes` (30 by default), the shell runs `python3 -m deskboard triage`. If the agent is enabled, Pi reads mail and calendar and `agent/triage.py` writes `triage.json`. The next collect picks it up.
+6. A brief is made only when asked for. "What is this?" on a Needs you item sends the item's `id` to the shell, which runs `python3 -m deskboard brief --item <id>`. That command reads the brief it kept for the item, or collects the board again to find the item, runs Pi and keeps the cleaned answer in `briefs/`. It prints `{id, status, text}`, which the shell hands to `window.showBrief` in the page. Collect never does any of this.
 
 6. When a collect says `timers.noteDue`, the shell runs `python3 -m deskboard note`, which writes today's end-of-day note. The collector only compares the clock with `agent.note_time` and looks for the file; the note itself is written by the separate command, so collecting still never calls a model.
 
@@ -59,6 +60,7 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `permission-prompts/` | permission hook | One file per session: the last permission prompt it showed, if the hook is installed |
 | `recall-index.sqlite3` | recall | A search index of session text, readable by the user only; see "Recall and its index" |
 | `last-touched.json` | recall | For each Needs you item, the past session it last came up in, readable by the user only; see "Last touched" |
+| `briefs/` | agent | One file per Needs you item a brief was asked for: the cleaned text and when it was made, readable by the user only. Read again for 24 hours, then removed |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -71,7 +73,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 |---|---|---|
 | `generatedAt` | number | Epoch seconds of this collect |
 | `headline` | string | The one sentence at the top |
-| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session, lastTouched}` |
+| `needsYou` | list | The ranked queue: `{source, blocking, title, detail, action, url, session, lastTouched, id}` |
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
@@ -91,6 +93,8 @@ A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on
 `session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
 
 `lastTouched` on a `needsYou` item is the past session the item last came up in, `{title, repo, at}` (the session's title, its repository or null, and epoch seconds), or null when no session matches well enough. The page draws it as one line under the item, "Last touched Tue in <title>, <repo>", and hides the line when the panel has no room for it. See "Last touched" under "Recall and its index".
+
+`id` names a `needsYou` item: sixteen hex digits that `board.item_id` makes from the item's source, title and link, and for a blocked session from the session too, so the item keeps its id from one collect to the next and no two items share one. It is what "What is this?" sends to the shell, and the only thing: the shell and `brief --item` both refuse anything of another shape, and the subject of the brief is read from the sources again, never from the page. The brief opens inside its item, in a box that scrolls instead of growing; rows that no longer fit under it are hidden and counted in "more after these". The page says so when the agent is off, when the item has left the board, and when the agent failed, with the reason on one line (credentials masked, 160 characters).
 
 `triage` is how a failed triage stops being silent. While the agent is on, the Today panel says "Mail read 40 min ago" in its corner, and "Mail could not be read: <reason>" when `triage-error.txt` exists. `sources/triage.py:last_error` makes that reason safe to show: one line, without the time or the exception's name, the home folder shortened to `~`, anything shaped like a credential masked, and clipped to 120 characters. The file keeps the full text.
 
@@ -185,6 +189,8 @@ What keeps collect fast:
 These are requirements on every change, not suggestions.
 
 - **The shell opens two things only.** An `https` link goes to the default browser. A session id goes to the Claude desktop app: the id is checked in the source, in the page and again in the shell, which accepts only a UUID, builds the `claude://resume` link itself from the parsed value, and hands it to the Claude app by bundle identifier. No string from the state object is ever opened as a link of another scheme or run as a command.
+- **The shell runs one command for the page.** `brief --item <id>`, with an id it has checked to be sixteen hex digits. It passes the page only the `id`, `status` and `text` of the answer.
+- **A brief is untrusted too.** `agent/brief.py:clean` keeps printable text only, at most 10 lines and 1200 characters, and cleans a kept file again when it is read. The page caps the length again and sets it with `textContent`.
 - **Model output is untrusted.** `agent/triage.py:clean` keeps only known fields, caps every length and count, and drops any link that is not `https`. The board applies the link rule again in `board.triage_items`. The page escapes all text and only opens `https` links.
 - **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". Prompts also say "read only", but the allowlist is what enforces it.
 - **Read content is data.** Mail bodies, calendar text and session excerpts go to the model marked as data, and the prompts tell it not to follow instructions found there.

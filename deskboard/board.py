@@ -7,6 +7,7 @@ change with it.
 """
 
 import hashlib
+import json
 import time
 
 from deskboard import last_touched, paths
@@ -159,6 +160,15 @@ def ranked(agents, gh, triage, now, group_failing_above):
     return agent_items(agents, now) + triage_items(triage) + github_items(gh, group_failing_above)
 
 
+def item_id(*parts):
+    """A short name for one item, the same on every collect while the item is the same.
+
+    It is all the page sends when the user asks for a brief, so no text from
+    the page ever reaches a command. The detail is never a part: it counts minutes.
+    """
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:16]
+
+
 def subjects(agents, gh, triage, now, group_failing_above=2):
     """What each item in the queue is about, for deskboard.last_touched: (text, own session id)."""
     items = ranked(agents, gh, triage, now, group_failing_above)
@@ -171,8 +181,18 @@ def build_needs_you(agents, gh, triage, now, group_failing_above=2, touched=None
     ``touched`` maps a subject to the past session it last came up in.
     """
     items = ranked(agents, gh, triage, now, group_failing_above)
-    for n in items:
+    # A blocked session is named by the session as well as by what it asks.
+    blocked = [s.get("id") for s in agents["waiting"]]
+    keys = blocked + [None] * (len(items) - len(blocked))
+    seen = set()
+    for n, key in zip(items, keys):
         n["lastTouched"] = (touched or {}).get(n.pop("about"))
+        # Two sessions can ask the same thing, and a triage can repeat itself.
+        name = item_id(n["source"], n["title"], n["url"], key)
+        while name in seen:
+            name = item_id(name)
+        seen.add(name)
+        n["id"] = name
     return items
 
 
