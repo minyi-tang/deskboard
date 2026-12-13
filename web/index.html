@@ -58,7 +58,9 @@
 :root[data-theme="ivory"] section, :root[data-theme="ivory"] section.primary, :root[data-theme="ivory"] section.quiet {
   background: #FDFBF7; border-color: rgba(36,34,31,0.085); -webkit-backdrop-filter: none; backdrop-filter: none;
   box-shadow: 0 1px 2px rgba(36,34,31,0.06), 0 12px 32px rgba(60,44,24,0.09); }
-:root[data-theme="ivory"] h1, :root[data-theme="ivory"] .featured .title { letter-spacing: -0.018em; }
+/* On ivory the headline gives way to a small calm line (see paint). */
+:root[data-theme="ivory"] h1 { font: 400 22px/30px var(--serif); color: var(--text-2); letter-spacing: -0.006em; }
+:root[data-theme="ivory"] .featured .title { letter-spacing: -0.018em; }
 :root[data-theme="ivory"] .serif { font-weight: 400; letter-spacing: -0.006em; }
 :root[data-theme="ivory"] button { background: rgba(36,34,31,0.06); }
 :root[data-theme="ivory"] button:hover { background: rgba(36,34,31,0.1); }
@@ -70,6 +72,31 @@
 :root[data-theme="ivory"] .now, :root[data-theme="ivory"] .brief { background: rgba(36,34,31,0.04); }
 :root[data-theme="ivory"] .bar { background: rgba(36,34,31,0.1); }
 :root[data-theme="ivory"] .bar i { background: #D2A04A; }
+/* Agents on ivory: one title type for every agent, no line of tool and repo under it (see renderAgents),
+   and a small tower of red blocks that keeps building beside each running agent. Every heading's text
+   starts 20px in, after its icon; running agents start there too, after their tower. */
+:root[data-theme="ivory"] .lanes .row .name { font: 400 18px/24px var(--serif); letter-spacing: -0.006em; }
+:root[data-theme="ivory"] .lanes .row .what { font-size: 13px; line-height: 18px; color: var(--text-2); }
+:root[data-theme="ivory"] .lane-head .dot { margin-right: 4px; }
+:root[data-theme="ivory"] .lane-head > svg { margin-right: 1px; }
+:root[data-theme="ivory"] .lane.running .card, :root[data-theme="ivory"] .lane.running .row { position: relative; padding-left: 20px; }
+:root[data-theme="ivory"] .lane.running > .sub { padding-left: 20px; }
+.px { display: none; }
+:root[data-theme="ivory"] .px { display: block; position: absolute; left: 0; width: 14px; height: 22px; overflow: hidden; }
+/* Centred on the 24px title line: a row has no top padding, a card has 14px. */
+:root[data-theme="ivory"] .row .px { top: 1px; }
+:root[data-theme="ivory"] .card .px { top: 15px; }
+:root[data-theme="ivory"] .px .st { display: grid; grid-template-columns: repeat(2, 6px); gap: 2px; animation: px-sink 3.2s ease-in-out var(--d) infinite; }
+:root[data-theme="ivory"] .px b { width: 6px; height: 6px; background: #DE8060; box-shadow: inset 0 -1.5px 0 rgba(36,34,31,0.18); }
+:root[data-theme="ivory"] .px b.a1 { animation: px-a1 3.2s ease-out var(--d) infinite; }
+:root[data-theme="ivory"] .px b.a2 { animation: px-a2 3.2s ease-out var(--d) infinite; }
+/* Two blocks drop onto the top, then the tower sinks one row into the ground; the end looks like the start. */
+@keyframes px-sink { 0%, 75% { transform: translateY(0); } 100% { transform: translateY(8px); } }
+@keyframes px-a1 { 0%, 20% { opacity: 0; transform: translateY(-8px); } 35%, 100% { opacity: 1; transform: none; } }
+@keyframes px-a2 { 0%, 45% { opacity: 0; transform: translateY(-8px); } 60%, 100% { opacity: 1; transform: none; } }
+/* An agent with no output for a while stops building. */
+:root[data-theme="ivory"] .px.stall .st, :root[data-theme="ivory"] .px.stall b { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="ivory"] .px .st, :root[data-theme="ivory"] .px b { animation: none; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -482,27 +509,31 @@ function lane(kind, label, icon, list, cap, card, row, emptyText) {
   return html + '<div class="sub" data-rest="' + (list.length - shown.length) + '" data-words=" more"></div></div>';
 }
 
-function renderAgents(a, now) {
+// On ivory (plain) an agent shows its title and what it asks or says, without the line of tool, repo and step
+// under it, and each running agent gets a tower that keeps building. The tower's phase follows the clock,
+// so a refresh does not restart it.
+const tower = (s, i) => '<i class="px' + (s.quietFor ? ' stall' : '') + '" style="--d:' + (s.quietFor ? -1.3 : -((Date.now() / 1000 + i * 1.1) % 3.2)).toFixed(2) + 's" aria-hidden="true"><span class="st"><b class="a1"></b><b class="a2"></b>' + '<b></b>'.repeat(6) + '</span></i>';
+function renderAgents(a, now, plain) {
   const el = document.getElementById('agents');
   const head = '<div class="head"><h2>' + BOT + 'Agents</h2><span class="sub">' + (a.total ? plural(a.total, 'session', 'sessions') + (a.repos ? ' in ' + plural(a.repos, 'repo', 'repos') : '') : 'No active sessions') + '</span></div>';
   const quiet = (s) => (s.quietFor ? 'no output for ' + mins(s.quietFor + (now - state.generatedAt)) : '');
   const step = (s) => (num(s.total) ? 'step ' + num(s.step) + ' of ' + num(s.total) : '');
 
   const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
-    (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
-    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc((s.tool || 'Agent') + ': ' + s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span>' + (plain ? '' : '<span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span>') + '</div>',
+    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="' + (plain ? 'what' : 'where') + ' one-line">' + esc(plain ? s.ask : (s.tool || 'Agent') + ': ' + s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
     'Nothing is waiting on you.');
 
   const running = lane('running', 'Running', () => '<span class="dot run" aria-hidden="true"></span>', a.running, 7,
-    (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
-      + '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([where(s), quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
+    (s, i) => '<div class="card"' + sessionAttr(s) + '>' + (plain ? tower(s, i) : '') + '<span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
+      + (plain ? '' : '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span>') + '</div>',
+    (s, i) => '<div class="row"' + sessionAttr(s) + '>' + (plain ? tower(s, i) : '') + '<div><div class="name one-line">' + esc(s.title) + '</div>' + (plain ? '' : '<div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([where(s), quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div>') + '</div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
     'No agents are running.');
 
   const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
     (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
-      + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+      + (plain ? '' : '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span>') + '</div>',
+    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div>' + (plain ? (s.note ? '<div class="what one-line">' + esc(s.note) + '</div>' : '') : '<div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div>') + '</div><span class="time">' + clock(s.finishedAt) + '</span></div>',
     'Nothing finished in the last few hours.');
 
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
@@ -607,6 +638,7 @@ function renderGitHub(g) {
 const PANEL_IDS = { needs_you: 'needs', agents: 'agents', today: 'today', can_wait: 'canwait', github: 'github' };
 const SMALL = ['today', 'can_wait', 'github'];
 const THEMES = ['slate', 'graphite', 'midnight', 'ivory'];
+const themeOf = (board) => (board && THEMES.includes(board.theme) ? board.theme : THEMES[0]);
 // Move nodes only when the order changed, so an ordinary refresh leaves the page alone.
 function arrange(parent, nodes) { if (nodes.some((n, i) => parent.children[i] !== n)) parent.append(...nodes); }
 function layout(board) {
@@ -626,7 +658,7 @@ function layout(board) {
   arrange(side, agentsLast ? [smalls, el('agents')] : [el('agents'), smalls]);
   arrange(smalls, row.map(el));
   document.body.classList.toggle('needs-last', needsLast);
-  const theme = board && THEMES.includes(board.theme) ? board.theme : THEMES[0];
+  const theme = themeOf(board);
   if (theme === THEMES[0]) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme);
   for (const name in PANEL_IDS) document.getElementById(PANEL_IDS[name]).hidden = !shown(name);
   const bottom = shown('today') || shown('can_wait') || shown('github');
@@ -694,11 +726,24 @@ function renderNote(note) {
   el.querySelector('.all').replaceChildren(...nodes);
 }
 
+// On ivory the headline gives way to one of these, the same all day: the panels already say what needs you.
+const CALM = [
+  'One thing at a time is still a good day.',
+  'The list can wait while you breathe.',
+  "You don't have to clear it all today.",
+  'Good work takes the time it takes.',
+  'Start small. The rest will follow.',
+  'Steady beats fast.',
+  'Take a breath before the next one.',
+];
+const calmLine = () => CALM[Math.floor(new Date().setHours(0, 0, 0, 0) / 86400000) % CALM.length];
+
 function paint() {
   if (!state) return;
   layout(state.board);
   const now = Date.now() / 1000;
-  document.getElementById('headline').textContent = state.headline;
+  const plain = themeOf(state.board) === 'ivory';
+  document.getElementById('headline').textContent = plain ? calmLine() : state.headline;
   document.getElementById('date').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const stale = now - state.generatedAt > 120;
   const left = state.leftOut ? ' ' + state.leftOut : '';
@@ -706,7 +751,7 @@ function paint() {
   renderWarnings(state.warnings);
   renderNote(state.note);
   renderNeeds(state.needsYou || [], now);
-  renderAgents(state.agents, now);
+  renderAgents(state.agents, now, plain);
   renderToday(state.today, state.triage, state.todos, now);
   renderCanWait(state.canWait);
   if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
