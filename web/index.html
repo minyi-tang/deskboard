@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Deskboard</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=Newsreader:opsz,wght@6..72,400&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
 <style>
 :root {
   --bg: #1B2330;
@@ -24,6 +24,10 @@
   --soft: #C9D0DB;
   --off: #7F8A9A;
   --line: rgba(var(--edge),0.12);
+  --underline: rgba(244,243,238,0.4);
+  /* The blocks of a running agent's tower (only on the themes in BLOCKS): the theme's own blue, so orange is
+     left for what needs you. */
+  --block: var(--glow-1); --block-edge: rgba(8,12,20,0.35);
   --serif: 'Deskboard Serif', 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
   --sans: 'Deskboard Sans', 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
 }
@@ -38,6 +42,69 @@
   --glass: 190,208,240; --edge: 176,200,240; --shade: 0,2,8;
   --glow-1: #3D5C8E; --glow-2: #263F6B; --pop: rgba(20,27,40,0.92); --off: #6F7A8C;
 }
+/* "ivory" is the one light theme, in the colours and type of Claude's paper: a warm paper ground with a fine
+   grain, off-white sheets in place of glass, ink text, clay orange, and Newsreader for the serif. It also needs the
+   few rules below, because the glass, the buttons and the glows were drawn for a dark background. */
+:root[data-theme="ivory"] {
+  --bg: #F4EFE6; --text: #24221F; --text-2: #4A4640; --text-3: #6E685F; --text-4: #8E877C;
+  --accent: #C2603C; --accent-text: #A84E2C;
+  --glass: 36,34,31; --edge: 36,34,31; --shade: 60,44,24;
+  --pop: rgba(253,251,247,0.98); --soft: #4A4640; --off: #CFC7B9; --line: rgba(36,34,31,0.13);
+  --underline: rgba(36,34,31,0.35);
+  --block: #DE8060; --block-edge: rgba(36,34,31,0.18);
+  --serif: 'Deskboard Serif', 'Anthropic Serif', 'Newsreader', Georgia, 'Songti SC', 'Times New Roman', serif;
+}
+:root[data-theme="ivory"] body { color-scheme: light; -webkit-font-smoothing: antialiased;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.32 0 0 0 0 0.26 0 0 0 0 0.18 0 0 0 0.075 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 70% 75% at 30% 22%, #FAF7F0 0%, rgba(250,247,240,0) 70%),
+    radial-gradient(ellipse 90% 90% at 50% 50%, #F4EFE6 55%, #ECE4D5 100%); }
+:root[data-theme="ivory"] .glow { display: none; }
+:root[data-theme="ivory"] section, :root[data-theme="ivory"] section.primary, :root[data-theme="ivory"] section.quiet {
+  background: #FDFBF7; border-color: rgba(36,34,31,0.085); -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 1px 2px rgba(36,34,31,0.06), 0 12px 32px rgba(60,44,24,0.09); }
+/* On ivory the headline gives way to a small calm line (see paint). */
+:root[data-theme="ivory"] h1 { font: 400 22px/30px var(--serif); color: var(--text-2); letter-spacing: -0.006em; }
+:root[data-theme="ivory"] .featured .title { letter-spacing: -0.018em; }
+:root[data-theme="ivory"] .serif { font-weight: 400; letter-spacing: -0.006em; }
+:root[data-theme="ivory"] button { background: rgba(36,34,31,0.06); }
+:root[data-theme="ivory"] button:hover { background: rgba(36,34,31,0.1); }
+/* The main button is ink, as on Claude's paper; orange stays on the labels and dots that mean "waiting on you". */
+:root[data-theme="ivory"] button.go { background: var(--text); color: #F8F4EC; }
+:root[data-theme="ivory"] button.go:hover { background: #3A3733; }
+:root[data-theme="ivory"] button.ask, :root[data-theme="ivory"] .back button, :root[data-theme="ivory"] .aside button { background: none; }
+:root[data-theme="ivory"] .aside button:hover { background: rgba(36,34,31,0.06); }
+:root[data-theme="ivory"] .now, :root[data-theme="ivory"] .brief { background: rgba(36,34,31,0.04); }
+/* The hand-off sheet on paper: a lighter veil over the board, and the prompt on a white sheet instead of a dark well. */
+:root[data-theme="ivory"] .sheet { background: rgba(var(--shade),0.32); }
+:root[data-theme="ivory"] .sheet textarea { background: #FFFEFB; }
+:root[data-theme="ivory"] .bar { background: rgba(36,34,31,0.1); }
+:root[data-theme="ivory"] .bar i { background: #D2A04A; }
+/* Agents on ivory: one title type for every agent, and no line of tool and repo under it (see renderAgents). */
+:root[data-theme="ivory"] .lanes .row .name { font: 400 18px/24px var(--serif); letter-spacing: -0.006em; }
+:root[data-theme="ivory"] .lanes .row .what { font-size: 13px; line-height: 18px; color: var(--text-2); }
+/* Blocks, on the themes in BLOCKS: a small tower of blocks that keeps building beside each running agent.
+   Every heading's text starts 20px in, after its icon; running agents start there too, after their tower. */
+.blocks .lane-head .dot { margin-right: 4px; }
+.blocks .lane-head > svg { margin-right: 1px; }
+.blocks .lane.running .card, .blocks .lane.running .row { position: relative; padding-left: 20px; }
+.blocks .lane.running > .sub { padding-left: 20px; }
+.px { display: none; }
+.blocks .px { display: block; position: absolute; left: 0; width: 14px; height: 22px; overflow: hidden; }
+/* Centred on the title's first line: 24px in a card, which has 14px above it; 20px in a row (24px on ivory). */
+.blocks .card .px { top: 15px; }
+.blocks .row .px { top: -1px; }
+:root[data-theme="ivory"] .blocks .row .px { top: 1px; }
+.blocks .px .st { display: grid; grid-template-columns: repeat(2, 6px); gap: 2px; animation: px-sink 3.2s ease-in-out var(--d) infinite; }
+.blocks .px b { width: 6px; height: 6px; background: var(--block); box-shadow: inset 0 -1.5px 0 var(--block-edge); }
+.blocks .px b.a1 { animation: px-a1 3.2s ease-out var(--d) infinite; }
+.blocks .px b.a2 { animation: px-a2 3.2s ease-out var(--d) infinite; }
+/* Two blocks drop onto the top, then the tower sinks one row into the ground; the end looks like the start. */
+@keyframes px-sink { 0%, 75% { transform: translateY(0); } 100% { transform: translateY(8px); } }
+@keyframes px-a1 { 0%, 20% { opacity: 0; transform: translateY(-8px); } 35%, 100% { opacity: 1; transform: none; } }
+@keyframes px-a2 { 0%, 45% { opacity: 0; transform: translateY(-8px); } 60%, 100% { opacity: 1; transform: none; } }
+/* An agent with no output for a while stops building. */
+.blocks .px.stall .st, .blocks .px.stall b { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .blocks .px .st, .blocks .px b { animation: none; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -53,6 +120,9 @@ body {
 .needs-last .glow.a { left: 69%; }
 .needs-last .glow.b { left: 11%; }
 .needs-last .glow.c { left: -5%; }
+/* Slate (no data-theme) draws no glows: every panel is the same glass, and orange is left for what needs you.
+   Behind a panel, a glow tinted it and drowned that orange out. */
+:root:not([data-theme]) .glow { display: none; }
 
 #board { position: relative; height: 100%; padding: 28px 36px 32px; display: flex; flex-direction: column; gap: 20px; }
 header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 0 8px; min-height: 64px; }
@@ -250,7 +320,7 @@ button:disabled { opacity: .45; pointer-events: none; }
 .row .where.alert { color: var(--text); }
 .row .time { font-size: 13px; color: var(--text-3); }
 [data-url], [data-session] { cursor: pointer; }
-[data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
+[data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: var(--underline); text-underline-offset: 3px; }
 
 /* Today */
 .now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(var(--glass),0.13); border-radius: 14px; }
@@ -339,15 +409,17 @@ let state = null;
 // Everything from the state file is untrusted text (session titles, PR titles, mail subjects).
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
-// A session id is all the page ever names; the shell checks it again and builds the link to the session itself.
+// A session id and the name of its app are all the page ever names; the shell checks both again and builds the link to the session itself.
 const safeSession = (id) => (typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : '');
+// The desktop app a session opens in. The shell builds a different link for each, so a session with no known app is not one to open.
+const safeApp = (app) => (app === 'claude' || app === 'copilot' ? app : '');
 // Where a click goes: the session when there is one to open, else the https link, else nowhere.
-const target = (url, session) => (safeSession(session) ? ' data-session="' + safeSession(session) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
+const target = (url, session, app) => (safeSession(session) && safeApp(app) ? ' data-session="' + safeSession(session) + '" data-app="' + safeApp(app) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
 const linkAttr = (t) => (t ? t + ' tabindex="0" role="link"' : '');
 const urlAttr = (u) => linkAttr(target(u));
 // A waiting session opens the session, where the answer goes. The others keep their pull request link when they have one.
-const waitAttr = (s) => linkAttr(target(s.url, s.session));
-const sessionAttr = (s) => linkAttr(target(s.url) || target('', s.session));
+const waitAttr = (s) => linkAttr(target(s.url, s.session, s.app));
+const sessionAttr = (s) => linkAttr(target(s.url) || target('', s.session, s.app));
 const mins = (sec) => { const m = Math.max(1, Math.floor(sec / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day' : ' days') : Math.floor(d / 7) + ' weeks'; };
@@ -454,7 +526,7 @@ function backLine() {
 const journalOn = () => !!(shell() && state && Array.isArray(state.inProgress));
 const actAttr = (n) => (journalOn() && safeToken(n.id) && safeToken(n.mark) ? ' data-item="' + n.id + '" data-mark="' + n.mark + '"' : '');
 // A finished session that was opened leaves Ready to review, by the key the state gave that finish.
-const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || target('', s.session)) ? ' data-looked="' + s.key + '"' : '');
+const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || target('', s.session, s.app)) ? ' data-looked="' + s.key + '"' : '');
 // Hand off: give a Needs you item to an agent. The button opens the sheet (see "The hand-off sheet" below) and starts
 // nothing. state.needsYou[].canHandOff says an item can be handed off; handedOff says what became of its hand-off.
 const HAND_KINDS = ['review', 'changes', 'checks'];
@@ -476,8 +548,8 @@ function handedWords(h, now) {
   if (h.state === 'ended') return 'Claude Code stopped' + ago + ', before it finished';
   return 'Claude Code, handed off' + ago;
 }
-// "Open session" and "See prompt" for a hand-off. The session is opened by its id; the prompt is asked for by the item's.
-const handLinks = (n, h) => (shell() ? (safeSession(h.session) ? '<button class="ask"' + target('', h.session) + '>Open session</button>' : '')
+// "Open session" and "See prompt" for a hand-off. The session is opened by its id and its app; the prompt is asked for by the item's id.
+const handLinks = (n, h) => (shell() ? (safeSession(h.session) && safeApp(h.app) ? '<button class="ask"' + target('', h.session, h.app) + '>Open session</button>' : '')
   + (safeToken(n.id) ? '<button class="ask" data-sent="' + n.id + '">See prompt</button>' : '') : '');
 // Under an item that came back from an agent: that it did, and the way to what the agent said.
 const handedLine = (n, now) => { const h = handedOf(n); return h && (h.state === 'finished' || h.state === 'ended')
@@ -493,7 +565,7 @@ function movingBlock(list, now) {
   const held = (n, h, t) => '<div class="mv ho"><span class="name one-line"' + linkAttr(t) + '>' + esc(n.title) + '</span><span class="doing one-line" title="' + esc(handedWords(h, now)) + '">' + esc(handedWords(h, now)) + '</span><span class="links">' + handLinks(n, h) + '</span></div>';
   const row = (n, t) => (handedOf(n) ? held(n, handedOf(n), t) : plain(n, t));
   return '<div class="moving"><div class="moving-head"><span>In progress</span> <span class="n">' + list.length + '</span></div>'
-    + list.slice(0, MOVING_ROWS).map((n) => row(n, target(n.url, n.session))).join('') + '</div>';
+    + list.slice(0, MOVING_ROWS).map((n) => row(n, target(n.url, n.session, n.app))).join('') + '</div>';
 }
 // In-progress rows are extra: they give way, from the bottom up, before anything else in the panel does.
 function fitMoving() {
@@ -524,14 +596,14 @@ function renderNeeds(items, now) {
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured' + (isGoing(first) ? ' going' : '') + '"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + handedLine(first, now) + '</div>'
-    + (target(first.url, first.session) || says(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + says(first) + '</div>' : '')
+    + (target(first.url, first.session, first.app) || says(first) ? '<div class="acts">' + (target(first.url, first.session, first.app) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session, first.app) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + says(first) + '</div>' : '')
     + briefBox(first) + asideBar(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     const last = touched(n), back = handedLine(n, now);
     html += '<div class="need' + (isGoing(n) ? ' going' : '') + '"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last || back ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + back + '</div>'
-      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + says(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
+      + '<div class="acts">' + (target(n.url, n.session, n.app) ? '<button' + target(n.url, n.session, n.app) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + says(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
   }
   html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>' + movingBlock(moving, now);
   el.innerHTML = html;
@@ -569,30 +641,35 @@ function lane(kind, label, icon, list, cap, card, row, emptyText) {
   return html + '<div class="sub" data-rest="' + (list.length - shown.length) + '" data-words=" more"></div></div>';
 }
 
-function renderAgents(a, now) {
+// On ivory (plain) an agent shows its title and what it asks or says, without the line of tool, repo and step
+// under it. On the themes in BLOCKS (blocks) each running agent gets a tower that keeps building. The tower's
+// phase follows the clock, so a refresh does not restart it.
+const BLOCKS = ['slate', 'ivory'];
+const tower = (s, i) => '<i class="px' + (s.quietFor ? ' stall' : '') + '" style="--d:' + (s.quietFor ? -1.3 : -((Date.now() / 1000 + i * 1.1) % 3.2)).toFixed(2) + 's" aria-hidden="true"><span class="st"><b class="a1"></b><b class="a2"></b>' + '<b></b>'.repeat(6) + '</span></i>';
+function renderAgents(a, now, plain, blocks) {
   const el = document.getElementById('agents');
   const head = '<div class="head"><h2>' + BOT + 'Agents</h2><span class="sub">' + (a.total ? plural(a.total, 'session', 'sessions') + (a.repos ? ' in ' + plural(a.repos, 'repo', 'repos') : '') : 'No active sessions') + '</span></div>';
   const quiet = (s) => (s.quietFor ? 'no output for ' + mins(s.quietFor + (now - state.generatedAt)) : '');
   const step = (s) => (num(s.total) ? 'step ' + num(s.step) + ' of ' + num(s.total) : '');
 
   const waiting = lane('waiting', 'Waiting on you', (on) => '<span class="dot wait' + (on ? '' : ' off') + '" aria-hidden="true"></span>', a.waiting, 4,
-    (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span><span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span></div>',
-    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc((s.tool || 'Agent') + ': ' + s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
+    (s) => '<div class="card"' + waitAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span><span class="what two-lines">' + esc(s.ask) + '</span>' + (plain ? '' : '<span class="where">' + esc(where(s)) + ', paused ' + mins(now - s.since) + '</span>') + '</div>',
+    (s) => '<div class="row"' + waitAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="' + (plain ? 'what' : 'where') + ' one-line">' + esc(plain ? s.ask : (s.tool || 'Agent') + ': ' + s.ask) + '</div></div><span class="time">' + mins(now - s.since) + '</span></div>',
     'Nothing is waiting on you.');
 
   const running = lane('running', 'Running', () => '<span class="dot run" aria-hidden="true"></span>', a.running, 7,
-    (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
-      + '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([where(s), quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div></div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
+    (s, i) => '<div class="card"' + sessionAttr(s) + '>' + (blocks ? tower(s, i) : '') + '<span class="serif two-lines">' + esc(s.title) + '</span>' + (s.activity ? '<span class="what two-lines">' + esc(s.activity) + '</span>' : '')
+      + (plain ? '' : '<span class="where">' + esc([where(s), quiet(s) || step(s), mins(now - s.startedAt)].filter(Boolean).join(', ')) + '</span>') + '</div>',
+    (s, i) => '<div class="row"' + sessionAttr(s) + '>' + (blocks ? tower(s, i) : '') + '<div><div class="name one-line">' + esc(s.title) + '</div>' + (plain ? '' : '<div class="where one-line' + (s.quietFor ? ' alert' : '') + '">' + esc([where(s), quiet(s) || step(s)].filter(Boolean).join(', ')) + '</div>') + '</div><span class="time">' + mins(now - s.startedAt) + '</span></div>',
     'No agents are running.');
 
   const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
     (s) => '<div class="card"' + sessionAttr(s) + lookAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
-      + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + lookAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+      + (plain ? '' : '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span>') + '</div>',
+    (s) => '<div class="row"' + sessionAttr(s) + lookAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div>' + (plain ? (s.note ? '<div class="what one-line">' + esc(s.note) + '</div>' : '') : '<div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div>') + '</div><span class="time">' + clock(s.finishedAt) + '</span></div>',
     'Nothing finished in the last few hours.');
 
-  el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
+  el.innerHTML = head + '<div class="lanes' + (blocks ? ' blocks' : '') + '">' + waiting + running + done + '</div>';
 }
 
 // Each lane ends with a line that counts what is left out (Needs you does the same in fitNeeds). Show as many rows as there is room for:
@@ -693,7 +770,8 @@ function renderGitHub(g) {
 // Which panels show and where, the theme and the accent colour come from the user's config (state.board).
 const PANEL_IDS = { needs_you: 'needs', agents: 'agents', today: 'today', can_wait: 'canwait', github: 'github' };
 const SMALL = ['today', 'can_wait', 'github'];
-const THEMES = ['slate', 'graphite', 'midnight'];
+const THEMES = ['slate', 'graphite', 'midnight', 'ivory'];
+const themeOf = (board) => (board && THEMES.includes(board.theme) ? board.theme : THEMES[0]);
 // Move nodes only when the order changed, so an ordinary refresh leaves the page alone.
 function arrange(parent, nodes) { if (nodes.some((n, i) => parent.children[i] !== n)) parent.append(...nodes); }
 function layout(board) {
@@ -713,7 +791,7 @@ function layout(board) {
   arrange(side, agentsLast ? [smalls, el('agents')] : [el('agents'), smalls]);
   arrange(smalls, row.map(el));
   document.body.classList.toggle('needs-last', needsLast);
-  const theme = board && THEMES.includes(board.theme) ? board.theme : THEMES[0];
+  const theme = themeOf(board);
   if (theme === THEMES[0]) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme);
   for (const name in PANEL_IDS) document.getElementById(PANEL_IDS[name]).hidden = !shown(name);
   const bottom = shown('today') || shown('can_wait') || shown('github');
@@ -726,7 +804,8 @@ function layout(board) {
   const root = document.documentElement.style;
   if (board && /^#[0-9A-Fa-f]{6}$/.test(board.accent || '') && board.accent.toUpperCase() !== '#D97757') {
     root.setProperty('--accent', board.accent);
-    root.setProperty('--accent-text', 'color-mix(in srgb, ' + board.accent + ' 62%, white)');
+    // Text in the accent colour is mixed toward white on the dark themes and toward black on ivory, so it stays readable.
+    root.setProperty('--accent-text', 'color-mix(in srgb, ' + board.accent + (theme === 'ivory' ? ' 72%, black)' : ' 62%, white)'));
   } else {
     root.removeProperty('--accent');
     root.removeProperty('--accent-text');
@@ -780,11 +859,24 @@ function renderNote(note) {
   el.querySelector('.all').replaceChildren(...nodes);
 }
 
+// On ivory the headline gives way to one of these, the same all day: the panels already say what needs you.
+const CALM = [
+  'One thing at a time is still a good day.',
+  'The list can wait while you breathe.',
+  "You don't have to clear it all today.",
+  'Good work takes the time it takes.',
+  'Start small. The rest will follow.',
+  'Steady beats fast.',
+  'Take a breath before the next one.',
+];
+const calmLine = () => CALM[Math.floor(new Date().setHours(0, 0, 0, 0) / 86400000) % CALM.length];
+
 function paint() {
   if (!state) return;
   layout(state.board);
   const now = Date.now() / 1000;
-  document.getElementById('headline').textContent = state.headline;
+  const theme = themeOf(state.board), plain = theme === 'ivory';
+  document.getElementById('headline').textContent = plain ? calmLine() : state.headline;
   document.getElementById('date').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const stale = now - state.generatedAt > 120;
   const left = state.leftOut ? ' ' + state.leftOut : '';
@@ -792,7 +884,7 @@ function paint() {
   renderWarnings(state.warnings);
   renderNote(state.note);
   renderNeeds(state.needsYou || [], now);
-  renderAgents(state.agents, now);
+  renderAgents(state.agents, now, plain, BLOCKS.includes(theme));
   renderToday(state.today, state.triage, state.todos, now);
   renderCanWait(state.canWait);
   if (!(state.github && state.github.disabled)) renderGitHub(state.github || { error: 'missing' });
@@ -827,11 +919,11 @@ function open(url) {
   if (bridge) bridge.postMessage({ open: url }); else window.open(url, '_blank', 'noopener');
 }
 // Only the Mac shell can open a session; in a plain browser the click does nothing.
-function openSession(id) {
+function openSession(id, app) {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
-  if (bridge && safeSession(id)) bridge.postMessage({ openSession: id });
+  if (bridge && safeSession(id) && safeApp(app)) bridge.postMessage({ openSession: id, app: app });
 }
-const follow = (t) => (t.dataset.session ? openSession(t.dataset.session) : open(t.dataset.url));
+const follow = (t) => (t.dataset.session ? openSession(t.dataset.session, t.dataset.app) : open(t.dataset.url));
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-url], [data-session]'); if (t) follow(t); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url], [data-session]')) follow(e.target); });
 document.getElementById('note-dismiss').addEventListener('click', () => {

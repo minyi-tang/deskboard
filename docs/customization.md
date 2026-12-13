@@ -167,7 +167,7 @@ Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise 
 | Setting | Default | Meaning |
 |---|---|---|
 | `panels` | all five | Which of `needs_you`, `agents`, `today`, `can_wait`, `github` to draw, and in what order; see [Panel order](#panel-order) |
-| `theme` | `slate` | The background and glass colours: `slate`, `graphite` or `midnight`; see [Themes](#themes) |
+| `theme` | `slate` | The background and panel colours: `slate`, `graphite`, `midnight` or `ivory`; see [Themes](#themes) |
 | `accent` | `#D97757` | The colour that means "waiting on you", as `#RRGGBB` |
 | `sans_font` | `""` | Path to a font file for labels, lists and numbers |
 | `serif_font` | `""` | Path to a font file for the headline and item titles |
@@ -194,13 +194,25 @@ draws GitHub, Today and Can wait across the top, Agents under them, and Needs yo
 
 #### Themes
 
-`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each.
+`theme` picks the colours behind and around the panels. The panels and where they go are the same in all of them, and `accent` works with each.
+
+On `slate` and `ivory`, each running agent has a small tower of blocks that keeps building: steel blue on slate, red on ivory. An agent that has gone quiet stops building. With Reduce motion turned on in macOS, the towers stand still.
+
+`ivory` is a calmer board as well as a light one:
+
+- **The headline:** a small calm line takes its place, the same all day. The panels already say what needs you.
+- **Agents:** each agent shows its title and what it asks or says, without the line of tool, repo and step under it.
+- **Type:** headings and titles are in Newsreader instead of Source Serif 4.
+- **Colour:** the main button is ink rather than the accent colour. Text in the accent colour is drawn darker than the accent itself, so it stays readable on the light background. If you leave `accent` at its default, ivory uses a deeper orange, `#C2603C`.
+
+To switch, change `theme` and save. The board redraws in the new theme on its next refresh, every 20 seconds by default; there is no need to restart it.
 
 | Theme | Look |
 |---|---|
-| `slate` | The default: dark grey-blue glass |
+| `slate` | The default: dark grey-blue glass, every panel alike with no glow behind it, and blocks for running agents |
 | `graphite` | Neutral dark grey, with no blue in it |
 | `midnight` | Near-black blue, for more contrast in a bright room |
+| `ivory` | Light and calm: warm paper, off-white sheets, ink text and Claude's orange, a calm line for a headline, and blocks for running agents |
 
 ```toml
 [board]
@@ -211,7 +223,7 @@ A name that is not in the table is ignored with a warning, and `slate` is used.
 
 #### Fonts
 
-By default the board uses Source Serif 4 and DM Sans. To use fonts of your own, point `sans_font` and `serif_font` at font files on your Mac (`.ttf`, `.otf`, `.woff` or `.woff2`, up to 8 MB; a variable font gives every weight from one file):
+By default the board uses Source Serif 4 (Newsreader on the `ivory` theme) and DM Sans. To use fonts of your own, point `sans_font` and `serif_font` at font files on your Mac (`.ttf`, `.otf`, `.woff` or `.woff2`, up to 8 MB; a variable font gives every weight from one file):
 
 ```toml
 [board]
@@ -233,7 +245,7 @@ notify = true
 notify_after_minutes = 30
 ```
 
-macOS asks once whether Deskboard may send notifications, at the first refresh after you turn this on. From then on, a session that has been in Waiting on you for `notify_after_minutes` gets one notification. Clicking it opens the session in the Claude app, or its pull request when the session cannot be opened; a Copilot session with no pull request opens nothing.
+macOS asks once whether Deskboard may send notifications, at the first refresh after you turn this on. From then on, a session that has been in Waiting on you for `notify_after_minutes` gets one notification. Clicking it opens the session in its own app, the Claude app or the GitHub Copilot app, or its pull request when the session cannot be opened.
 
 It is built to stay quiet:
 

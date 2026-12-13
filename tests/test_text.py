@@ -40,3 +40,22 @@ def test_https_accepts_only_https_links():
     assert text.https("file:///etc/passwd") is None
     assert text.https(None) is None
     assert text.https("https://example.com/" + "a" * 3000) is None
+
+
+def test_only_a_well_formed_session_id_can_be_opened():
+    good = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert text.openable(good) == good
+    assert text.openable(good.upper()) == good
+    for bad in ["notes", good + "x", good + "\n", good.replace("-", ""), "", None, 7]:
+        assert text.openable(bad) is None
+
+
+def test_a_session_is_opened_by_its_id_and_its_app_together():
+    good = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert text.opener({"session": good, "app": "claude"}) == (good, "claude")
+    assert text.opener({"session": good.upper(), "app": "copilot"}) == (good, "copilot")
+    assert text.opener({"session": good}) == (None, None)
+    assert text.opener({"session": "notes", "app": "claude"}) == (None, None)
+    assert text.opener({"session": good, "app": "Copilot"}) == (None, None)
+    assert text.opener({"session": good, "app": ["claude"]}) == (None, None)
+    assert text.opener({}) == (None, None)

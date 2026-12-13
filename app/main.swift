@@ -257,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     content.title = title
                     content.body = item["body"] as? String ?? ""
                     content.userInfo = ["session": item["session"] as? String ?? "",
+                                        "app": item["app"] as? String ?? "",
                                         "url": item["url"] as? String ?? ""]
                     self.notified = Array((self.notified + [key]).suffix(500))
                     UserDefaults.standard.set(self.notified, forKey: "notifiedWaits")
@@ -275,14 +276,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         done([.banner, .list])
     }
 
-    // A click opens what the board's Open button opens: the session in the Claude app, or
-    // else its https link. Both go through the same checks as a click on the page.
+    // A click opens what the board's Open button opens: the session in its own app, or
+    // else its https link. Both go through the same checks as a click on the page. A
+    // notification posted before sessions named their app has none, and was Claude's.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
             if let id = info["session"] as? String, !id.isEmpty {
-                openSession(id)
+                openSession(id, in: info["app"] as? String ?? "claude")
             } else if let link = info["url"] as? String, let url = URL(string: link), url.scheme == "https" {
                 NSWorkspace.shared.open(url)
             }
@@ -387,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let link = body["open"] as? String, let url = URL(string: link), url.scheme == "https" {
             NSWorkspace.shared.open(url)
         }
-        if let id = body["openSession"] as? String { openSession(id) }
+        if let id = body["openSession"] as? String, let app = body["app"] as? String { openSession(id, in: app) }
         if (body["dismissNote"] as? Bool) == true { endOfDayNote("dismiss") }
         if let id = body["brief"] as? String { brief(id) }
         if let item = body["snooze"] as? [String: Any] { setAside(item) }
@@ -405,20 +407,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    // Opens one Claude session in the Claude desktop app, through its claude://resume link. The page
-    // sends only a session id: it must parse as a UUID, the link is built here from the parsed value,
-    // and it is handed to the Claude app by bundle identifier, never to whatever else claims claude://.
-    // Without the Claude app this does nothing.
-    private func openSession(_ id: String) {
+    // Opens one session in the desktop app it belongs to: a Claude session through claude://resume
+    // in the Claude app, a Copilot session through ghapp://sessions/<id> in the GitHub Copilot app.
+    // The page sends only a session id and one of those two names. The id must parse as a UUID, the
+    // link is built here from the parsed value, and it is handed to that app by bundle identifier,
+    // never to whatever else claims the scheme. Any other name, or a missing app, does nothing.
+    private func openSession(_ id: String, in app: String) {
         guard id.count == 36, let session = UUID(uuidString: id) else { return }
+        let name = session.uuidString.lowercased()
         var link = URLComponents()
-        link.scheme = "claude"
-        link.host = "resume"
-        link.queryItems = [URLQueryItem(name: "session", value: session.uuidString.lowercased())]
+        let bundle: String
+        switch app {
+        case "claude":
+            link.scheme = "claude"
+            link.host = "resume"
+            link.queryItems = [URLQueryItem(name: "session", value: name)]
+            bundle = "com.anthropic.claudefordesktop"
+        case "copilot":
+            link.scheme = "ghapp"
+            link.host = "sessions"
+            link.path = "/" + name
+            bundle = "com.github.githubapp"
+        default:
+            return
+        }
         guard let url = link.url,
-              let claude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop")
+              let owner = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
         else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.open([url], withApplicationAt: owner, configuration: NSWorkspace.OpenConfiguration())
     }
 
     // "What is this?" on a Needs you item. The page sends only the item's id, which must be the

@@ -9,7 +9,8 @@ image would fail for reasons that are not bugs. What they hold the page to:
   no panel stops short of the bottom of the board;
 - nothing inside a panel is cut off by it. A panel may shorten what it shows
   only where the page says so itself, with an ellipsis or a line clamp, or by
-  leaving whole rows out and counting them ("2 more").
+  leaving whole rows out and counting them ("2 more"). An icon or a decoration
+  hidden from screen readers may clip itself, but not be cut off by the panel.
 
 With DESKBOARD_PAGE_SHOTS set to a folder, pictures of the boards measured are
 saved there for a person to look at: every theme at the size the page is drawn
@@ -76,7 +77,9 @@ MEASURE = """
         found(panel, el, say(el) + ' is cut off: ' + Math.round(over[side]) + 'px past the ' + side + ' of ' + roomName);
         continue;
       }
-      if (el.tagName.toLowerCase() === 'svg') continue;
+      // An icon, or a decoration the page hides from screen readers (the running agents' towers), holds no text:
+      // it may clip what is inside it, as a tower hides the row that sinks out of sight.
+      if (el.tagName.toLowerCase() === 'svg' || el.getAttribute('aria-hidden') === 'true') continue;
       const style = getComputedStyle(el);
       if (!clips(style)) { walk(panel, el, room, roomName); continue; }
       if (shortens(style)) continue;

@@ -41,10 +41,26 @@ def named(state, key):
     return []
 
 
+def openers(state):
+    """Every session the state says can be opened, with its app, at any depth."""
+    if isinstance(state, dict):
+        pair = (state.get("session"), state.get("app"))
+        here = [pair] if all(isinstance(part, str) for part in pair) else []
+        return here + [x for v in state.values() for x in openers(v)]
+    if isinstance(state, list):
+        return [x for v in state for x in openers(v)]
+    return []
+
+
+def sessions_sent(page_board):
+    """The sessions the page asked the shell to open, each with the app it named."""
+    return list(zip(page_board.messages("openSession"), page_board.messages("app")))
+
+
 def on_screen(seen):
     """What a person could see or click. A hidden panel may keep what it last drew."""
     panels = {name: panel for name, panel in seen["panels"].items() if panel["shown"]}
-    return dict(seen, panels=panels, urls=None, sessions=None)
+    return dict(seen, panels=panels, urls=None, sessions=None, apps=None)
 
 
 def assert_no_markup_got_through(seen, before):
@@ -59,6 +75,9 @@ def assert_links_are_safe(seen, state):
     assert all(SESSION_ID.fullmatch(session) for session in seen["sessions"])
     assert set(seen["urls"]) <= set(named(state, "url"))
     assert set(seen["sessions"]) <= set(named(state, "session"))
+    # A session is never drawn as a link without the app the state gave it.
+    assert set(seen["apps"]) <= {"claude", "copilot"}
+    assert set(zip(seen["sessions"], seen["apps"])) <= set(openers(state))
 
 
 def assert_panels_are_drawn(seen, state):
@@ -79,14 +98,19 @@ def assert_content_is_shown(seen, state):
     """The first thing in every list the state holds is on the screen, in its own panel."""
     wanted = state["board"]["panels"]
     panels = seen["panels"]
-    assert seen["headline"] == flat(state["headline"])
+    # Ivory puts a calm line where the headline is, and leaves out the line of tool and repo under each agent.
+    ivory = state["board"].get("theme") == "ivory"
+    if ivory:
+        assert seen["headline"] and seen["headline"] != flat(state["headline"])
+    else:
+        assert seen["headline"] == flat(state["headline"])
     if "needs_you" in wanted and state["needsYou"]:
         assert flat(state["needsYou"][0]["title"]) in panels["needs_you"]["text"]
     if "agents" in wanted:
         for lane in LANES:
             for session in state["agents"][lane][:1]:
                 assert flat(session["title"]) in panels["agents"]["text"], lane
-                assert session["tool"] in panels["agents"]["text"], lane
+                assert ivory or session["tool"] in panels["agents"]["text"], lane
     today = state["today"] or {}
     if "today" in wanted:
         for entry in [today.get("now")] + (today.get("next") or [])[:1]:
@@ -197,6 +221,39 @@ def test_the_page_holds_when_the_pipeline_lets_anything_through(name, link, buil
             assert_panels_are_drawn(seen, state)
 
 
+def test_a_copilot_session_is_sent_to_the_copilot_app(built, page_board):
+    state = built["copilot_only"]
+    (waiting,), (running,), (done,) = (state["agents"][lane] for lane in LANES)
+    assert all(s["session"] and s["app"] == "copilot" for s in (waiting, running, done))
+    page_board.render(state)
+    # From the queue, and from each lane of the Agents panel.
+    page_board.page.click("#needs button")
+    for lane in LANES:
+        page_board.page.click("#agents .%s .card" % lane)
+    wanted = [waiting["session"], waiting["session"], running["session"], done["session"]]
+    assert sessions_sent(page_board) == [(session, "copilot") for session in wanted]
+    assert page_board.messages("open") == []
+
+
+@pytest.mark.parametrize("app", [None, "", "Claude", "vscode", "claude://resume", 7, ["copilot"]])
+def test_a_session_with_no_app_the_shell_knows_is_not_opened_as_a_session(app, built, page_board):
+    # The id does not say whose it is, so without a known app the page falls back to the link.
+    state = copy.deepcopy(built["roomy"])
+    waiting = state["agents"]["waiting"][0]
+    assert waiting["session"] and waiting["url"]
+    for item in state["needsYou"] + [s for lane in LANES for s in state["agents"][lane]]:
+        item["app"] = app
+    # A session with nothing else to open is then not a link at all.
+    for session in state["agents"]["running"] + state["agents"]["done"]:
+        session["url"] = None
+    page_board.render(state)
+    page_board.page.evaluate(CLICK_EVERYTHING)
+    seen = page_board.look()
+    assert seen["sessions"] == [] and page_board.messages("openSession") == []
+    assert waiting["url"] in page_board.messages("open")
+    assert_links_are_safe(seen, state)
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_a_click_only_opens_what_the_state_named(name, built, page_board):
     state = built[name]
@@ -207,6 +264,9 @@ def test_a_click_only_opens_what_the_state_named(name, built, page_board):
     assert len(opened) + len(sessions) == len(seen["urls"]) + len(seen["sessions"])
     assert set(opened) <= set(named(state, "url"))
     assert set(sessions) <= set(named(state, "session"))
+    # Every session goes to the shell with its own app, and only one of the two it knows.
+    assert len(page_board.messages("app")) == len(sessions)
+    assert set(sessions_sent(page_board)) <= set(openers(state))
     assert all(url.startswith("https://") for url in opened)
 
 
@@ -216,7 +276,7 @@ def test_a_waiting_session_opens_the_session_and_the_keyboard_works_too(built, p
     assert waiting["session"] and waiting["url"]
     page_board.render(state)
     page_board.page.click("#needs button")
-    assert page_board.messages("openSession") == [waiting["session"]]
+    assert sessions_sent(page_board) == [(waiting["session"], "claude")]
     assert page_board.messages("open") == []
     page_board.page.focus("#canwait [data-url]")
     page_board.page.keyboard.press("Enter")
@@ -537,6 +597,76 @@ def test_a_theme_the_page_does_not_know_draws_the_default(built, page_board):
     for theme in ("neon", None, 7):
         page_board.render(dict(built["roomy"], board=dict(built["roomy"]["board"], theme=theme)))
         assert page_board.page.evaluate(PLACED, PANEL_IDS)["theme"] == "slate"
+
+
+def test_accent_text_is_mixed_toward_black_on_ivory_and_toward_white_on_the_dark_themes(
+    built, page_board
+):
+    accent = "#4C8DFF"
+    for theme, toward in (("slate", "white"), ("graphite", "white"), ("ivory", "black")):
+        board = dict(built["roomy"]["board"], theme=theme, accent=accent)
+        page_board.render(dict(built["roomy"], board=board))
+        mixed = page_board.page.evaluate(
+            "document.documentElement.style.getPropertyValue('--accent-text')"
+        )
+        assert accent.lower() in mixed.lower() and toward in mixed, (theme, mixed)
+
+
+AGENTS_LOOK = """
+() => {
+  const shown = (el) => el.getClientRects().length > 0;
+  const line = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0]; };
+  const zoom = parseFloat(document.body.style.zoom) || 1;
+  const agents = document.getElementById('agents');
+  const lane = agents.querySelector('.lane.running');
+  const label = [...lane.querySelectorAll('.lane-head > span')].find((s) => s.textContent.trim() && !s.classList.contains('n'));
+  const towers = [...lane.querySelectorAll('.px')].filter(shown);
+  const titles = [...lane.querySelectorAll('.card .serif, .row .name')].filter(shown);
+  const most = (list) => Math.round(Math.max(0, ...list) / zoom * 10) / 10;
+  return {
+    headline: document.getElementById('headline').textContent,
+    where: [...agents.querySelectorAll('.where')].filter(shown).length,
+    running: [...lane.querySelectorAll('.card, .row')].filter(shown).length,
+    towers: towers.length,
+    // How far a tower's middle is from the middle of its title's first line.
+    offCentre: most(towers.map((t) => {
+      const box = t.getBoundingClientRect(), first = line(t.parentElement.querySelector('.serif, .name'));
+      return Math.abs((box.top + box.bottom) / 2 - (first.top + first.bottom) / 2);
+    })),
+    // How far a running title starts from where the Running heading's text starts.
+    offEdge: most(titles.map((t) => Math.abs(line(t).left - line(label).left))),
+    glows: [...document.querySelectorAll('.glow')].filter(shown).length,
+    tool: agents.textContent.includes('Claude'),
+  };
+}"""
+
+
+@pytest.mark.parametrize("name", ["roomy", "busy"])
+def test_switching_the_theme_either_way_redraws_the_board_as_that_theme_draws_it(
+    name, built, page_board
+):
+    """Cards (roomy) and rows (busy). Slate and ivory draw no glows and build a tower beside each running agent,
+    centred on its title, with the title where the heading's text starts. Ivory also swaps the headline for a
+    calm line and drops the line of tool and repo. Graphite keeps its glows and draws no towers."""
+    state = built[name]
+    drawn = {}
+    for theme in ("slate", "ivory", "graphite", "slate", "ivory", "graphite"):
+        page_board.render(dict(state, board=dict(state["board"], theme=theme)))
+        look = page_board.page.evaluate(AGENTS_LOOK)
+        assert look["running"] > 0
+        if theme == "ivory":
+            assert look["headline"] and look["headline"] != state["headline"]
+            assert look["where"] == 0 and not look["tool"]
+        else:
+            assert look["headline"] == state["headline"]
+            assert look["where"] > 0 and look["tool"]
+        if theme == "graphite":
+            assert look["towers"] == 0 and look["glows"] == 3
+        else:
+            assert look["towers"] == look["running"] and look["glows"] == 0
+            assert look["offCentre"] <= 1.5 and look["offEdge"] <= 1, (theme, look)
+        # The same theme draws the same board each time, the calm line included.
+        assert drawn.setdefault(theme, look) == look
 
 
 def test_an_old_state_is_still_drawn_days_later(built, page_board):

@@ -648,6 +648,9 @@ def test_open_session_opens_the_session_and_tells_the_journal_nothing(built, pag
         n["handedOff"]["session"] for n in state["needsYou"] + state["inProgress"] if n["handedOff"]
     ]
     assert sorted(page_board.messages("openSession")) == sorted(wanted)
+    # Each is opened in the Claude app, which is where a hand-off's session lives.
+    opened = [m for m in sent_to_shell(page_board) if "openSession" in m]
+    assert {m["app"] for m in opened} == {"claude"}
     assert page_board.messages("acted") == page_board.messages("open") == []
 
 
@@ -746,6 +749,23 @@ def test_what_a_session_says_and_its_id_are_never_trusted(built, page_board):
     for drawn in seen["rows"] + seen["lines"]:
         assert [name for name, _ in drawn["buttons"]] == ["See prompt"]
     assert page_board.look()["planted"] == [] and page_board.look()["pwned"] == "undefined"
+
+
+@pytest.mark.parametrize(
+    "app", [None, "", "terminal", 5, states.HOSTILE], ids=lambda a: repr(a)[:10]
+)
+def test_a_session_of_no_known_app_is_not_a_link(app, built, page_board):
+    # The shell builds a different link for each app, so an id without one opens nothing.
+    state = copy.deepcopy(built["handed_off"])
+    held = [n for n in state["needsYou"] + state["inProgress"] if n["handedOff"]]
+    assert {n["handedOff"]["app"] for n in held} == {"claude"}
+    for n in held:
+        n["handedOff"]["app"] = app
+    page_board.render(state)
+    seen = page_board.page.evaluate(HANDED)
+    for drawn in seen["rows"] + seen["lines"]:
+        assert [name for name, _ in drawn["buttons"]] == ["See prompt"]
+    assert page_board.look()["planted"] == []
 
 
 def test_times_are_counted_from_the_state_and_a_hand_off_with_no_record_is_still_told(

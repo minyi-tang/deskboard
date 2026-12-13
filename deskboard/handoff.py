@@ -36,14 +36,13 @@ from deskboard import journal, paths
 from deskboard.agent import brief, pi
 from deskboard.sources import claude_sessions
 from deskboard.sources.triage import redact
-from deskboard.text import clip
+from deskboard.text import SESSION_ID, clip, openable
 
 FOLDER = "handoffs"
 LOCK_FILE = "start.lock"
 # The empty file the script in the terminal leaves when it is over, beside its prompt.
 ENDED = ".ended"
 ITEM_ID = re.compile(r"[0-9a-f]{16}")
-SESSION_ID = claude_sessions.SESSION_ID
 # What stands for a session's id where none has been made yet.
 SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
 # The one kind of link a hand-off starts from: a pull request on github.com. Every part
@@ -701,7 +700,9 @@ def state_of(record, agents, now, over=False):
     """
     session = record["session"]
     out = {
-        "session": claude_sessions.openable(session),
+        "session": openable(session),
+        # A hand-off is a Claude Code session, which the Claude desktop app opens.
+        "app": "claude",
         "state": "starting",
         "what": None,
         "since": record["startedAt"],

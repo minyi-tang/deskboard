@@ -977,7 +977,13 @@ def record_of(at=NOW):
 
 def test_a_session_with_no_log_yet_is_starting_and_then_it_is_not():
     just = handoff.state_of(record_of(), EMPTY, NOW + 5)
-    assert just == {"session": SESSION, "state": "starting", "what": None, "since": NOW}
+    assert just == {
+        "session": SESSION,
+        "app": "claude",
+        "state": "starting",
+        "what": None,
+        "since": NOW,
+    }
     last = handoff.STARTING_SECONDS - 1
     assert handoff.state_of(record_of(), EMPTY, NOW + last)["state"] == "starting"
     assert handoff.state_of(record_of(), EMPTY, NOW + last + 1)["state"] == "ended"
@@ -996,18 +1002,21 @@ def test_the_state_is_what_the_sessions_lane_says():
 
     assert state(running=[other, running]) == {
         "session": SESSION,
+        "app": "claude",
         "state": "running",
         "what": "Read the failing run",
         "since": NOW + 30,
     }
     assert state(waiting=[other, waiting]) == {
         "session": SESSION,
+        "app": "claude",
         "state": "waiting",
         "what": "Fix the test or the code?",
         "since": NOW + 50,
     }
     assert state(done=[done]) == {
         "session": SESSION,
+        "app": "claude",
         "state": "finished",
         "what": "Asks: Push it?",
         "since": NOW + 80,
@@ -1021,7 +1030,13 @@ def test_a_closed_terminal_ends_a_session_that_had_not_finished():
     done = {"id": SESSION, "finishedAt": NOW + 80}
     for lanes in ({"running": [running]}, {"waiting": [waiting]}):
         found = handoff.state_of(record_of(), dict(EMPTY, **lanes), NOW + 100, over=True)
-        assert found == {"session": SESSION, "state": "ended", "what": None, "since": NOW}
+        assert found == {
+            "session": SESSION,
+            "app": "claude",
+            "state": "ended",
+            "what": None,
+            "since": NOW,
+        }
     # Its last turn was complete when the terminal closed: that is finished, not cut short.
     found = handoff.state_of(record_of(), dict(EMPTY, done=[done]), NOW + 100, over=True)
     assert (found["state"], found["what"]) == ("finished", None)
@@ -1136,6 +1151,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
     assert (moving["id"], moving["title"]) == (cache["id"], cache["title"])
     assert moving["handedOff"] == {
         "session": SESSION,
+        "app": "claude",
         "state": "starting",
         "what": None,
         "since": NOW,
@@ -1146,6 +1162,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
     (moving,) = board.build_state(cfg, now=NOW + 45)["inProgress"]
     assert moving["handedOff"] == {
         "session": SESSION,
+        "app": "claude",
         "state": "running",
         "what": "Read the failing run",
         "since": NOW + 30,
@@ -1161,6 +1178,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
     (moving,) = state["inProgress"]
     assert moving["handedOff"] == {
         "session": SESSION,
+        "app": "claude",
         "state": "waiting",
         "what": "Fix the test or the code?",
         "since": NOW + 50,
@@ -1174,6 +1192,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
     back = next(n for n in state["needsYou"] if n["id"] == cache["id"])
     assert back["handedOff"] == {
         "session": SESSION,
+        "app": "claude",
         "state": "finished",
         "what": None,
         "since": int(NOW + 100),
@@ -1202,6 +1221,7 @@ def test_closing_the_terminal_mid_run_brings_the_item_back(cfg, support, checkou
     (back,) = state["needsYou"]
     assert back["handedOff"] == {
         "session": SESSION,
+        "app": "claude",
         "state": "ended",
         "what": None,
         "since": int(NOW + 65),
@@ -1270,12 +1290,19 @@ def test_a_line_about_a_hand_off_is_drawn_even_when_its_record_is_gone(cfg):
     (moving,) = drawn(journal.AWAY, "handed")["inProgress"]
     assert moving["handedOff"] == {
         "session": None,
+        "app": None,
         "state": "started",
         "what": None,
         "since": int(NOW),
     }
     (back,) = drawn(journal.OPEN, "ended")["needsYou"]
-    assert back["handedOff"] == {"session": None, "state": "ended", "what": None, "since": int(NOW)}
+    assert back["handedOff"] == {
+        "session": None,
+        "app": None,
+        "state": "ended",
+        "what": None,
+        "since": int(NOW),
+    }
     (opened,) = drawn(journal.AWAY, "opened")["inProgress"]
     assert opened["handedOff"] is None
     (plain,) = drawn(journal.OPEN, "new")["needsYou"]

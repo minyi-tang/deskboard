@@ -77,6 +77,8 @@ LOOK = """
     pwned: typeof window.__pwned,
     urls: all('[data-url]').map((el) => el.dataset.url),
     sessions: all('[data-session]').map((el) => el.dataset.session),
+    // The app each of those sessions would be opened in, in the same order.
+    apps: all('[data-session]').map((el) => el.dataset.app || ''),
   };
 }
 """

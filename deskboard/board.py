@@ -15,7 +15,7 @@ from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import note as note_source
 from deskboard.sources import todo
 from deskboard.sources import triage as triage_source
-from deskboard.text import clip, count_word, https, minutes
+from deskboard.text import clip, count_word, https, minutes, opener
 
 WARNING_CHARS = 200
 FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
@@ -51,7 +51,7 @@ def agent_items(agents, now):
         paused = minutes(now - s.get("since", now))
         # Answering happens in the session, so that is where Open goes; the pull
         # request link is only the fallback for a session the shell cannot open.
-        session = claude_sessions.openable(s.get("session"))
+        session, app = opener(s)
         items.append(
             {
                 "source": "agent",
@@ -61,6 +61,7 @@ def agent_items(agents, now):
                 "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
                 "session": session,
+                "app": app,
                 "canHandOff": None,
                 # The question the user set aside. The same words asked again later are
                 # a new question, so the time it was asked is part of the mark.
@@ -87,6 +88,7 @@ def notifications(agents, now, after_minutes):
         if not isinstance(since, (int, float)) or now - since < after_minutes * 60:
             continue
         wait = "%s\n%d" % (s.get("id"), int(since))
+        session, app = opener(s)
         due.append(
             {
                 "key": hashlib.sha256(wait.encode("utf-8", "replace")).hexdigest()[:32],
@@ -94,7 +96,8 @@ def notifications(agents, now, after_minutes):
                 % (s.get("tool") or "Claude", minutes(now - since)),
                 "body": clip(s.get("title"), 80),
                 # A click opens what the board's Open button opens, by the same two rules.
-                "session": claude_sessions.openable(s.get("session")),
+                "session": session,
+                "app": app,
                 "url": https(s.get("url")),
             }
         )
@@ -115,6 +118,7 @@ def triage_items(triage):
                     "action": entry.get("action") if url else None,
                     "url": url,
                     "session": None,
+                    "app": None,
                     "canHandOff": None,
                     "mark": UNMARKED,
                     "about": (clip(entry["title"], 90), None),
@@ -132,6 +136,7 @@ def github_item(title, detail, action, url, subject=None, mark=(), hand=None):
         "action": action,
         "url": url,
         "session": None,
+        "app": None,
         # What an agent would be asked to do about it; null when the item is not one pull request.
         "canHandOff": handoff.offer(hand, url),
         "mark": snooze.token(*mark) if mark else UNMARKED,
@@ -238,7 +243,13 @@ def handed_off(entry, found):
     """
     if not entry or entry["why"] not in ("handed", journal.FINISHED, journal.ENDED):
         return None
-    known = found or {"session": None, "state": "started", "what": None, "since": entry["at"]}
+    known = found or {
+        "session": None,
+        "app": None,
+        "state": "started",
+        "what": None,
+        "since": entry["at"],
+    }
     if entry["why"] != "handed":
         return dict(known, state=entry["why"], since=entry["at"])
     return known

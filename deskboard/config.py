@@ -17,7 +17,7 @@ from deskboard import paths
 
 PANELS = ["needs_you", "agents", "today", "can_wait", "github"]
 # Colour presets the page knows how to draw. The first is the default look.
-THEMES = ["slate", "graphite", "midnight"]
+THEMES = ["slate", "graphite", "midnight", "ivory"]
 # Programs that can run the agent. The first is the default.
 RUNNERS = ["copilot", "claude", "pi"]
 
