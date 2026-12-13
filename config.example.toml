@@ -70,3 +70,11 @@ last_touched = true          # say under a Needs you item which past session it 
 enabled = true               # keep a line per Needs you item in journal/<day>.md, and let what you opened step down
 git = true                   # commit each change in that folder, so it has a history; nothing is ever pushed
 back_after_minutes = 30      # an item you opened returns to Needs you after this long if it is still waiting (1 to 1440)
+
+[handoff]
+enabled = true               # offer "Hand off" on pull request items; nothing starts until you press Start in the sheet
+folders = []                 # where your repositories are checked out, such as ["~/code/website"]; folders of past Claude sessions are looked at too
+worktree = true              # start the session in a new git worktree of the repository, so your own checkout is not touched
+permission_mode = ""         # "manual", "plan", "acceptEdits" or "auto"; empty leaves it to your own Claude Code settings
+terminal = "Terminal"        # the app the session opens in; it must open .command files, as Terminal and iTerm do
+bin = ""                     # path to claude, when it is not on PATH

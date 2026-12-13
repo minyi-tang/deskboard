@@ -81,6 +81,7 @@ def test_every_needs_you_item_has_the_same_fields():
             "title",
             "detail",
             "action",
+            "canHandOff",
             "url",
             "session",
             "lastTouched",

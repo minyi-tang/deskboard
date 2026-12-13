@@ -10,7 +10,7 @@ import hashlib
 import json
 import time
 
-from deskboard import journal, last_touched, paths, snooze
+from deskboard import handoff, journal, last_touched, paths, snooze
 from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import note as note_source
 from deskboard.sources import todo
@@ -61,6 +61,7 @@ def agent_items(agents, now):
                 "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
                 "session": session,
+                "canHandOff": None,
                 # The question the user set aside. The same words asked again later are
                 # a new question, so the time it was asked is part of the mark.
                 "mark": snooze.token(s.get("ask"), s.get("since")),
@@ -114,6 +115,7 @@ def triage_items(triage):
                     "action": entry.get("action") if url else None,
                     "url": url,
                     "session": None,
+                    "canHandOff": None,
                     "mark": UNMARKED,
                     "about": (clip(entry["title"], 90), None),
                 }
@@ -121,7 +123,7 @@ def triage_items(triage):
     return items
 
 
-def github_item(title, detail, action, url, subject=None, mark=()):
+def github_item(title, detail, action, url, subject=None, mark=(), hand=None):
     return {
         "source": "github",
         "blocking": False,
@@ -130,6 +132,8 @@ def github_item(title, detail, action, url, subject=None, mark=()):
         "action": action,
         "url": url,
         "session": None,
+        # What an agent would be asked to do about it; null when the item is not one pull request.
+        "canHandOff": handoff.offer(hand, url),
         "mark": snooze.token(*mark) if mark else UNMARKED,
         "about": (subject, None) if subject else None,
     }
@@ -142,12 +146,14 @@ def github_items(gh, group_failing_above):
     for pr in gh.get("reviewRequested") or []:
         detail = "Your review was requested in %s." % pr["repo"]
         items.append(
-            github_item("Review: " + pr["title"], detail, "Review", pr["url"], pr["title"])
+            github_item(
+                "Review: " + pr["title"], detail, "Review", pr["url"], pr["title"], hand="review"
+            )
         )
     for pr in gh.get("changesRequested") or []:
         detail = "A reviewer asked for changes in %s." % pr["repo"]
         title = "Changes requested: " + pr["title"]
-        items.append(github_item(title, detail, "Open", pr["url"], pr["title"]))
+        items.append(github_item(title, detail, "Open", pr["url"], pr["title"], hand="changes"))
     failing = [p for p in gh.get("failing") or [] if not p.get("draft")]
     if len(failing) > group_failing_above:
         # Many red PRs are one problem to look at, not many; the GitHub panel lists them.
@@ -161,7 +167,7 @@ def github_items(gh, group_failing_above):
         for pr in failing:
             detail = "Your pull request in %s has failing checks." % pr["repo"]
             title = "Checks are failing: " + pr["title"]
-            items.append(github_item(title, detail, "Open", pr["url"], pr["title"]))
+            items.append(github_item(title, detail, "Open", pr["url"], pr["title"], hand="checks"))
     return items
 
 
@@ -223,17 +229,35 @@ def done_key(session):
     return snooze.token("done", session.get("id"), stamp)
 
 
+def handed_off(entry, found):
+    """What the page says about an item's hand-off, or None when its line is not about one.
+
+    ``found`` is what deskboard.handoff knows of the session. While the line says
+    the agent has the item, that is shown as it is. Once the line says the
+    session finished or ended, the line is what counts.
+    """
+    if not entry or entry["why"] not in ("handed", journal.FINISHED, journal.ENDED):
+        return None
+    known = found or {"session": None, "state": "started", "what": None, "since": entry["at"]}
+    if entry["why"] != "handed":
+        return dict(known, state=entry["why"], since=entry["at"])
+    return known
+
+
 def step_down(needs, day):
     """Split the queue into what still needs the user and what they already acted on.
 
-    ``day`` is what journal.current returned. An item whose line says ``[>]`` is
+    ``day`` is what journal_day returned. An item whose line says ``[>]`` is
     in someone else's hands for now: it is drawn under the queue with ``since``,
-    the time it went there, and the headline does not count it.
+    the time it went there, and the headline does not count it. Every item says
+    in ``handedOff`` what became of its hand-off, when it had one.
     """
     entries = (day or {}).get("entries") or {}
+    handoffs = (day or {}).get("handoffs") or {}
     stay, moving = [], []
     for n in needs:
         entry = entries.get(n["id"])
+        n = dict(n, handedOff=handed_off(entry, handoffs.get(n["id"])))
         if journal.away(entry, n["mark"]):
             moving.append(dict(n, since=entry["at"]))
         else:
@@ -289,6 +313,9 @@ def assemble(
     needs = build_needs_you(
         agents, gh, triage, now, config["sources"]["github"]["group_failing_above"], touched
     )
+    if not (day and config["handoff"]["enabled"]):
+        # A hand-off is recorded in the journal, so without one there is nothing to offer.
+        needs = [dict(n, canHandOff=None) for n in needs]
     everything = needs
     needs, hidden = set_aside(everything, snoozes, now)
     needs, moving = step_down(needs, day)
@@ -376,7 +403,12 @@ def journal_day(config, agents, gh, triage, everything, now, support):
     # A session can stay in Ready to review this long, so that is how far back a look counts.
     window = max(config["sources"][name]["done_window_hours"] for name in SESSION_SOURCES)
     since = now - window * 3600
-    return journal.current(support, everything, reporting, now, config["journal"], since)
+    # What became of each hand-off: the journal lets an item back once its session is over.
+    found = handoff.states(support, agents, now, config["sources"]["claude_sessions"])
+    day = journal.current(
+        support, everything, reporting, now, config["journal"], since, handoff.held(found)
+    )
+    return dict(day, handoffs=found) if day else None
 
 
 def build_state(config, warnings=(), now=None):

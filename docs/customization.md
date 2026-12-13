@@ -299,6 +299,29 @@ The file is `journal/<day>.md` in the support folder (`~/Library/Application Sup
 
 The folder is its own git repository, so `git log` there shows what changed and when. Deskboard commits to it and does nothing else: it adds no remote and never pushes, and the commits carry the name "Deskboard", not yours. `git = false` keeps the files without the history. `enabled = false` switches all of it off and leaves the files where they are; the board is then as it was before, and nothing steps down.
 
+### `[handoff]`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Offer "Hand off" on the Needs you items an agent could take. Nothing starts without the Start button of the sheet |
+| `folders` | `[]` | Checkouts to look in first for an item's repository, for example `["~/code/website"]`. Without it, the folders your past Claude sessions ran in are searched |
+| `worktree` | `true` | Start the session in a new git worktree of the repository (`claude --worktree`), so your own checkout is not touched |
+| `permission_mode` | `""` | The permission mode Claude Code starts in: `manual`, `plan`, `acceptEdits` or `auto`. Empty leaves it to your own Claude Code settings. A mode that skips permission prompts is refused |
+| `terminal` | `"Terminal"` | The app the session opens in, by name. It must be one that runs a `.command` file opened with it, as Terminal and iTerm do; only Terminal has been tried |
+| `bin` | `""` | The path to `claude`, when it is not on the usual paths |
+
+"Hand off" shows on a pull request that waits on your review, has changes requested or has failing checks. It opens a sheet that says which agent would run, in which folder and what it may change, with the prompt it would be given. Change the prompt as you like; nothing has started. "Start in Terminal" opens Claude Code in your terminal with that prompt, in the repository's checkout. The item moves to "In progress" and says what its session is doing; "Open session" opens it, and "See prompt" shows what it was told. When the session finishes, or you close its terminal, the item comes back to Needs you.
+
+The session is your own Claude Code, with your settings. The board adds two things: the commands that push, comment, review or merge are denied to it, and the prompt says to send nothing. That is a guard against the usual way, not a wall, so keep an eye on a session that asks to run something unusual.
+
+A hand-off needs the journal (`[journal] enabled`), because a handed-off item has to step down, and it needs to find the repository on this Mac. When it cannot, the sheet says so and shows the prompt to copy; name the checkout under `folders`. To see the prompt and the exact command without starting anything:
+
+```bash
+python3 -m deskboard launch --item <id> --print
+```
+
+The `id` of each item is in `python3 -m deskboard collect`, under `needsYou`. Prompts are kept in `handoffs/` in the support folder for 30 days, readable by you only. `enabled = false` removes the button and leaves everything else as it is.
+
 ## What is not configurable yet
 
 Panel size, and colours beyond the themes and the accent. See ROADMAP.md.
