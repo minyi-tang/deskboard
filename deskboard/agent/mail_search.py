@@ -15,7 +15,7 @@ import json
 import sys
 
 from deskboard import paths
-from deskboard.agent import pi
+from deskboard.agent import harness, pi
 from deskboard.agent.triage import extract_json
 from deskboard.text import clip, https
 
@@ -76,7 +76,7 @@ def message_for(query):
 
 def search(query, config, runner=None):
     """Matching threads, cleaned. Raises pi.PiError or ValueError on failure."""
-    runner = runner or pi.run
+    runner = runner or harness.run
     prompt = pi.prompt_path("mail_search")
     answer = runner(config["agent"], prompt, message_for(query), paths.support_dir())
     return clean(extract_json(answer))

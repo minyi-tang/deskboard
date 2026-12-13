@@ -18,7 +18,7 @@ import sys
 import time
 
 from deskboard import board, paths
-from deskboard.agent import pi
+from deskboard.agent import harness, pi
 from deskboard.agent.triage import extract_json, write_atomically
 from deskboard.sources import note as notes
 from deskboard.text import clip, https
@@ -116,7 +116,7 @@ def as_text(note):
     return "\n".join(lines)
 
 
-def run(config, now=None, force=False, runner=pi.run):
+def run(config, now=None, force=False, runner=harness.run):
     """Write today's note if it is due, or now with ``force``. Returns an exit code; never raises."""
     now = time.time() if now is None else now
     settings = config["agent"]

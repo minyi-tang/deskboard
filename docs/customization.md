@@ -147,10 +147,12 @@ See [agent.md](agent.md) for setup.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Run the Pi agent for triage and briefs |
-| `tools` | `mcp__gmail__*,mcp__calendar__*` | The only tools the agent may use |
-| `model` | `""` | A model for Pi; empty uses Pi's default |
-| `bin` | `""` | Path to `pi`; empty searches PATH, Homebrew and nvm |
+| `enabled` | `false` | Run the agent for triage and briefs |
+| `runner` | `"pi"` | What runs it: `pi`, or `claude` for Claude Code with your Claude account's connectors |
+| `tools` | `mcp__gmail__*,mcp__calendar__*` | With `pi`: the only tools the agent may use |
+| `claude_tools` | `""` | With `claude`: exact tool names, comma-separated. Empty uses the built-in read-only Slack, Microsoft 365 and Calendar tools |
+| `model` | `""` | A model for the runner; empty uses its default |
+| `bin` | `""` | Path to `pi` or `claude`; empty searches PATH, Homebrew and nvm |
 | `timeout_seconds` | `300` | Give up on a run after this long |
 | `triage_ttl_hours` | `2` | Ignore a triage older than this |
 | `triage_minutes` | `30` | Run triage this often, from 5 minutes to 1440 (a day) |

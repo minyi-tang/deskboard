@@ -196,3 +196,11 @@ def test_an_interval_of_the_wrong_type_falls_back_to_the_default():
     assert cfg["board"]["refresh_seconds"] == 20.0
     assert cfg["agent"]["triage_minutes"] == 30.0
     assert len(warnings) == 2
+
+
+def test_runner_is_pi_or_claude():
+    cfg, warnings = config.from_dict({"agent": {"runner": "claude"}})
+    assert cfg["agent"]["runner"] == "claude" and warnings == []
+    cfg, warnings = config.from_dict({"agent": {"runner": "gpt"}})
+    assert cfg["agent"]["runner"] == "pi"
+    assert warnings == ["agent.runner must be pi or claude; using pi"]

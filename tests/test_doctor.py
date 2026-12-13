@@ -16,6 +16,8 @@ class FakeTools:
             "pi --version": (0, "1.0.0"),
             "pi --offline --list-models": (0, MODELS),
             "pi mcp list --json": (0, servers(server("gmail"), server("calendar"))),
+            "claude --version": (0, "2.0.0 (Claude Code)"),
+            "claude auth status": (0, '{"loggedIn": true, "email": "someone@example.com"}'),
         }
         self.answers.update(answers or {})
         self.missing = set(missing)
@@ -223,6 +225,36 @@ def test_a_server_name_that_is_not_plain_is_never_put_in_a_command(folders):
     results = check(settings_for(folders, tools="mcp__x;rm -rf ~__*"))
     detail = results["MCP x;rm -rf ~"][1]
     assert "pi mcp add <server>" in detail and "rm" not in detail
+
+
+def test_with_the_claude_runner_pi_is_not_checked(folders):
+    tools = FakeTools()
+    results = check(settings_for(folders, runner="claude"), tools)
+    assert results["Claude Code"] == ("ok", "installed")
+    assert results["Claude sign-in"] == ("ok", "signed in")
+    assert results["Connectors"][0] == "note"
+    assert "Pi" not in results and "Pi provider" not in results
+    assert [c for c in tools.calls if c.startswith("pi")] == []
+
+
+def test_claude_missing_not_starting_and_signed_out(folders):
+    cfg = settings_for(folders, runner="claude")
+    results = check(cfg, FakeTools(missing=["claude"]))
+    assert results["Claude Code"][0] == "fix" and "Claude sign-in" not in results
+    results = check(cfg, FakeTools({"claude --version": (127, "")}))
+    assert results["Claude Code"] == ("fix", "claude is installed but does not start")
+    results = check(cfg, FakeTools({"claude auth status": (1, '{"loggedIn": false}')}))
+    assert results["Claude sign-in"] == ("fix", "not signed in; run: claude auth login")
+    results = check(cfg, FakeTools({"claude auth status": (None, "")}))
+    assert results["Claude sign-in"][0] == "fix"
+
+
+def test_a_claude_tool_pattern_is_a_fix_and_the_account_is_never_printed(folders):
+    cfg = settings_for(folders, runner="claude", claude_tools="mcp__slack__*")
+    results = check(cfg)
+    assert results["Agent tools"][0] == "fix"
+    assert "not an exact tool name" in results["Agent tools"][1]
+    assert "someone@example.com" not in json.dumps(results)
 
 
 def test_with_the_agent_off_missing_parts_are_notes_and_the_exit_code_is_zero(folders):

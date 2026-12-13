@@ -53,15 +53,21 @@ def with_recall(settings, config_path=None):
     return out
 
 
-def find(settings):
-    """The path to the ``pi`` binary, or None."""
+def find_binary(name, settings, more=()):
+    """The path to a command-line agent, or None. ``agent.bin`` wins when set."""
     if settings.get("bin"):
         return os.path.expanduser(settings["bin"])
     # The board starts from Finder, where PATH lacks Homebrew and nvm.
     nvm = glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin"))
     extra = ["/opt/homebrew/bin", "/usr/local/bin"] + sorted(nvm, reverse=True)
+    extra += [os.path.expanduser(folder) for folder in more]
     search = os.pathsep.join(extra + [os.environ.get("PATH", "")])
-    return shutil.which("pi", path=search)
+    return shutil.which(name, path=search)
+
+
+def find(settings):
+    """The path to the ``pi`` binary, or None."""
+    return find_binary("pi", settings)
 
 
 def command(binary, settings, system_prompt, message):

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 from deskboard import paths
-from deskboard.agent import pi
+from deskboard.agent import harness, pi
 from deskboard.sources.triage import ERROR_FILE, TRIAGE_FILE
 from deskboard.text import clip, https
 
@@ -143,7 +143,7 @@ def write_atomically(path, data):
     os.replace(tmp, path)
 
 
-def run(config, runner=pi.run):
+def run(config, runner=harness.run):
     """One triage run. Returns an exit code; never raises."""
     settings = config["agent"]
     if not settings["enabled"]:
