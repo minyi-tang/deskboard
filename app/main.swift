@@ -526,6 +526,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 answer["text"] = found?["text"] as? String ?? ""
                 if let title = found?["title"] as? String { answer["title"] = title }
                 if let prompt = found?["prompt"] as? String { answer["prompt"] = prompt }
+                // Which agent the hand-off starts, as one of two fixed words: the sheet names it.
+                if let agent = found?["agent"] as? String, ["claude", "copilot"].contains(agent) {
+                    answer["agent"] = agent
+                }
                 if let facts = found?["facts"] as? [[String]] { answer["facts"] = facts.filter { $0.count == 2 } }
             }
             self?.tellPage("showHandoff", answer)

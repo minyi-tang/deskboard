@@ -1,14 +1,15 @@
 """Handing an item to an agent: the prompt, the command, the start, and what becomes of it.
 
-Nothing here opens a terminal, runs Claude Code or reaches GitHub. ``claude`` is a
-small script that writes down what it was given, and in place of a terminal the
-hand-off's own script is run directly. The repository, the pull requests and the
-people are made up.
+Nothing here opens a terminal, runs Claude Code or the Copilot CLI, or reaches
+GitHub. ``claude`` and ``copilot`` are a small script that writes down what it was
+given, and in place of a terminal the hand-off's own script is run directly. The
+repository, the pull requests and the people are made up.
 """
 
 import io
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -19,7 +20,18 @@ import pytest
 
 from deskboard import board, cli, config, handoff, journal
 from deskboard.agent import brief
-from tests.conftest import FIND_CLAUDE, NOW, OPEN_TERMINAL, assistant, tool_result, user, write_log
+from deskboard.text import SESSION_APPS
+from tests.conftest import (
+    FIND_CLAUDE,
+    NOW,
+    OPEN_TERMINAL,
+    assistant,
+    event,
+    tool_result,
+    user,
+    write_copilot,
+    write_log,
+)
 
 EMPTY = {"waiting": [], "running": [], "done": []}
 MINUTE = 60
@@ -67,11 +79,11 @@ def checkout(tmp_path):
     return git_folder(tmp_path / "code" / "website")
 
 
-def stand_in(tmp_path, body=""):
-    """A script in place of Claude Code: it writes down its folder and its arguments."""
+def stand_in(tmp_path, body="", name="claude"):
+    """A script in place of the agent: it writes down its folder and its arguments."""
     out = tmp_path / "ran"
     out.mkdir(exist_ok=True)
-    path = tmp_path / "bin" / "claude"
+    path = tmp_path / "bin" / name
     path.parent.mkdir(exist_ok=True)
     path.write_text(
         '#!/bin/sh\nout=\'%s\'\npwd -P > "$out/cwd"\n: > "$out/args"\n'
@@ -94,6 +106,37 @@ def cfg(settings, checkout, claude, support):
     # The summary kept in the support folder is always fresh, so `gh` is never run.
     settings["sources"]["github"]["refresh_seconds"] = 1e9
     return settings
+
+
+@pytest.fixture
+def copilot_cfg(cfg, tmp_path):
+    """The same Mac with the Copilot CLI as the agent a hand-off starts."""
+    cfg["handoff"].update(agent="copilot", bin=stand_in(tmp_path, name="copilot")["bin"])
+    return cfg
+
+
+def real_checkout(folder):
+    """A real repository with one commit and the made-up remote: git has to make a worktree of it."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    os.makedirs(str(folder))
+    for args in (
+        ["init", "-q"],
+        ["commit", "-q", "--allow-empty", "-m", "first"],
+        ["remote", "add", "origin", "git@github.com:acme/website.git"],
+    ):
+        subprocess.run(
+            ["git", "-C", str(folder), "-c", "user.name=Test", "-c", "user.email=t@example.invalid"]
+            + args,
+            check=True,
+            capture_output=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+            env=env,
+        )
+    return str(folder)
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 
 def pr(title, number=12, repo="website", owner="acme"):
@@ -120,6 +163,11 @@ def needs(cfg, now=NOW):
 def run_script(path, app):
     """In place of a terminal: run the hand-off's script to its end, as a terminal would."""
     subprocess.run([path], check=True, timeout=30, stdin=subprocess.DEVNULL)
+
+
+def run_to_its_end(path, app):
+    """In place of a terminal: run the script, whatever it ends with. A terminal does not mind."""
+    subprocess.run([path], timeout=30, stdin=subprocess.DEVNULL, capture_output=True)
 
 
 def left_open(path, app):
@@ -455,7 +503,7 @@ def test_no_setting_lets_a_hand_off_run_without_asking():
     for mode in ("", "manual", "plan", "acceptEdits", "auto"):
         cfg, warnings = config.from_dict({"handoff": {"permission_mode": mode}})
         assert (cfg["handoff"]["permission_mode"], warnings) == (mode, [])
-    assert set(config.PERMISSION_MODES) == set(handoff.MODES)
+    assert set(config.PERMISSION_MODES) == set(handoff.AGENTS["claude"]["modes"])
 
 
 @pytest.mark.parametrize(
@@ -645,7 +693,17 @@ def test_what_a_hand_off_keeps_is_the_users_only(cfg, support):
     with open(os.path.join(folder, item["id"] + ".json")) as f:
         record = json.load(f)
     assert record["session"] == SESSION and record["startedAt"] == NOW
-    assert set(record) == {"id", "session", "kind", "folder", "startedAt", "title"}
+    assert set(record) == {
+        "id",
+        "session",
+        "agent",
+        "kind",
+        "folder",
+        "repo",
+        "startedAt",
+        "title",
+    }
+    assert (record["agent"], record["repo"]) == ("claude", "website")
 
 
 def test_the_terminal_is_given_the_script_and_the_app_and_nothing_else(cfg, support):
@@ -971,8 +1029,16 @@ def test_opening_a_handed_off_item_does_not_take_it_back_from_the_agent(support)
 # What becomes of it: the session's part.
 
 
-def record_of(at=NOW):
-    return {"id": "1" * 16, "session": SESSION, "startedAt": at, "title": "A title", "folder": ""}
+def record_of(at=NOW, agent="claude"):
+    return {
+        "id": "1" * 16,
+        "session": SESSION,
+        "agent": agent,
+        "startedAt": at,
+        "title": "A title",
+        "folder": "",
+        "repo": "",
+    }
 
 
 def test_a_session_with_no_log_yet_is_starting_and_then_it_is_not():
@@ -1074,7 +1140,7 @@ def test_a_record_of_the_wrong_shape_is_no_hand_off(support, settings, record):
         with open(os.path.join(folder, name), "w") as f:
             f.write('{"id": "%s", "session": "%s", "startedAt": 1}' % ("1" * 16, SESSION))
     assert handoff.records(support) == {}
-    assert handoff.states(support, EMPTY, NOW, settings["sources"]["claude_sessions"]) == {}
+    assert handoff.states(support, EMPTY, NOW, settings["sources"]) == {}
     assert handoff.sent("1" * 16)["status"] == "gone"
 
 
@@ -1090,20 +1156,51 @@ def test_a_record_is_read_back_clean(support):
     }
     with open(os.path.join(folder, "1" * 16 + ".json"), "w") as f:
         json.dump(kept_record, f)
+    # A record from before the agent could be chosen names none: it was Claude Code's.
     assert handoff.records(support) == {
         "1"
-        * 16: {"id": "1" * 16, "session": SESSION, "startedAt": NOW, "title": "a b", "folder": ""}
+        * 16: {
+            "id": "1" * 16,
+            "session": SESSION,
+            "agent": "claude",
+            "startedAt": NOW,
+            "title": "a b",
+            "folder": "",
+            "repo": "",
+        }
     }
+    for agent, read in (
+        ("copilot", "copilot"),
+        ("claude", "claude"),
+        ("pi", "claude"),
+        (7, "claude"),
+        (["copilot"], "claude"),
+        ({"copilot": 1}, "claude"),
+    ):
+        with open(os.path.join(folder, "1" * 16 + ".json"), "w") as f:
+            json.dump(dict(kept_record, agent=agent, repo="website"), f)
+        found = handoff.records(support)["1" * 16]
+        assert (found["agent"], found["repo"]) == (read, "website")
 
 
 def test_a_hand_off_is_not_followed_where_its_session_cannot_be_seen(cfg, support, checkout):
     github(support, failing=[pr("Add a price cache")])
     (item,) = needs(cfg)
     assert started(cfg, item)["status"] == "ok"
-    sessions = cfg["sources"]["claude_sessions"]
-    assert list(handoff.states(support, EMPTY, NOW, sessions)) == [item["id"]]
-    assert handoff.states(support, EMPTY, NOW, dict(sessions, enabled=False)) == {}
-    assert handoff.states(support, EMPTY, NOW, dict(sessions, ignore_repos=["website"])) == {}
+    sources, sessions = cfg["sources"], cfg["sources"]["claude_sessions"]
+
+    def seen(**changed):
+        told = dict(sources, claude_sessions=dict(sessions, **changed))
+        return list(handoff.states(support, EMPTY, NOW, told))
+
+    assert seen() == [item["id"]]
+    assert seen(enabled=False) == []
+    assert seen(ignore_repos=["website"]) == []
+    # The other source has no say over a Claude Code session.
+    off = dict(sources["copilot_sessions"], enabled=False, ignore_repos=["website"])
+    assert list(handoff.states(support, EMPTY, NOW, dict(sources, copilot_sessions=off))) == [
+        item["id"]
+    ]
     # Not followed, it is waited for like an item you opened: thirty minutes, then back.
     cfg["sources"]["claude_sessions"]["ignore_repos"] = ["website"]
     still = board.build_state(cfg, now=NOW + 29 * MINUTE)
@@ -1121,7 +1218,7 @@ def test_states_never_raise_whatever_the_folder_holds(support, settings, monkeyp
         raise OSError("the disk went away")
 
     monkeypatch.setattr(handoff, "records", broken)
-    assert handoff.states(support, EMPTY, NOW, settings["sources"]["claude_sessions"]) == {}
+    assert handoff.states(support, EMPTY, NOW, settings["sources"]) == {}
     assert handoff.held({}) == {}
     states = {"a": {"state": "starting"}, "b": {"state": "running"}, "c": {"state": "waiting"}}
     assert set(handoff.held(states).values()) == {journal.WORKING}
@@ -1397,7 +1494,8 @@ def test_launch_json_is_what_the_sheet_is_given(config_file, support, capsys):
     (item,) = collected(config_file, capsys)["needsYou"]
     assert cli.main(["--config", config_file, "launch", "--item", item["id"], "--json"]) == 0
     plan = json.loads(capsys.readouterr().out)
-    assert set(plan) == {"id", "status", "text", "title", "facts", "prompt", "command"}
+    assert set(plan) == {"id", "status", "text", "title", "agent", "facts", "prompt", "command"}
+    assert plan["agent"] == "claude"
     assert (plan["id"], plan["status"]) == (item["id"], "ok")
     assert not os.path.exists(handoff.folder_of(support))
 
@@ -1462,3 +1560,367 @@ def test_launch_print_with_no_folder_still_prints_the_prompt(config_file, suppor
     said = capsys.readouterr()
     assert said.err.startswith("No folder on this Mac was found for acme/billing.")
     assert said.out.startswith("Prompt:\n\nThis is a hand-off from my Deskboard")
+
+
+# The other agent: the Copilot CLI, on a Mac that has only that.
+
+
+def test_the_agent_is_one_setting_for_the_whole_mac():
+    cfg, warnings = config.from_dict({})
+    assert (cfg["handoff"]["agent"], warnings) == ("claude", [])
+    cfg, warnings = config.from_dict({"handoff": {"agent": "copilot"}})
+    assert (cfg["handoff"]["agent"], warnings) == ("copilot", [])
+    for other in ("pi", "Copilot", "claude,copilot", "", "both"):
+        cfg, warnings = config.from_dict({"handoff": {"agent": other}})
+        assert cfg["handoff"]["agent"] == "claude"
+        assert len(warnings) == 1 and "handoff.agent" in warnings[0]
+    assert set(config.HANDOFF_AGENTS) == set(handoff.AGENTS)
+    for name, agent in handoff.AGENTS.items():
+        # The shell opens a session by its app, and the source of that name follows it.
+        assert name in SESSION_APPS
+        assert agent["source"] in config.DEFAULTS["sources"]
+        assert set(agent) == set(handoff.AGENTS["claude"])
+
+
+def test_copilot_takes_the_modes_it_has_and_none_that_never_ask():
+    assert set(config.COPILOT_PERMISSION_MODES) == set(handoff.AGENTS["copilot"]["modes"])
+    assert set(handoff.COPILOT_MODES) <= set(config.COPILOT_PERMISSION_MODES)
+    for mode in ("", "manual", "plan"):
+        asked = {"handoff": {"agent": "copilot", "permission_mode": mode}}
+        cfg, warnings = config.from_dict(asked)
+        assert (cfg["handoff"]["permission_mode"], warnings) == (mode, [])
+    # Claude Code's own modes, and the ones that never ask, are not Copilot's.
+    for mode in ("acceptEdits", "auto", "autopilot", "yolo", "allow-all", "bypassPermissions"):
+        asked = {"handoff": {"agent": "copilot", "permission_mode": mode}}
+        cfg, warnings = config.from_dict(asked)
+        assert cfg["handoff"]["permission_mode"] == ""
+        assert len(warnings) == 1 and "handoff.permission_mode" in warnings[0]
+
+
+def test_copilot_is_given_a_session_id_a_name_and_what_it_must_refuse(cfg):
+    cfg["handoff"]["agent"] = "copilot"
+    name = handoff.session_name("review", handoff.target_of(PULL))
+    assert name == "Hand-off: review of website#12"
+    args = handoff.arguments("/opt/bin/copilot", SESSION, cfg["handoff"], name)
+    assert args == [
+        "/opt/bin/copilot",
+        "--session-id",
+        SESSION,
+        "--name=Hand-off: review of website#12",
+        "--deny-tool=shell(git push)",
+        "--deny-tool=shell(gh release)",
+    ]
+    # The CLI refuses a worktree and a session id together, so the worktree is not its to make.
+    assert "--worktree" not in args
+    for mode, words in (("manual", ["--mode", "interactive"]), ("plan", ["--mode", "plan"])):
+        cfg["handoff"]["permission_mode"] = mode
+        assert handoff.arguments("/opt/bin/copilot", SESSION, cfg["handoff"], name)[4:6] == words
+    # Whatever is set, nothing on the command line lets it run without asking.
+    for mode in ("", "manual", "plan", "acceptEdits", "auto"):
+        cfg["handoff"]["permission_mode"] = mode
+        for word in handoff.arguments("/opt/bin/copilot", SESSION, cfg["handoff"], name):
+            assert not word.startswith(("--allow", "--yolo", "--autopilot", "--no-ask"))
+            assert word != "autopilot"
+    assert set(handoff.SESSION_NAMES) == set(handoff.KINDS)
+
+
+def test_copilot_reads_the_prompt_from_its_file_as_the_value_of_one_flag(cfg):
+    cfg["handoff"]["agent"] = "copilot"
+    args = handoff.arguments("/opt/bin/copilot", SESSION, cfg["handoff"], "A name")
+    line = handoff.command_line(args, "/tmp/a b/p.md", "copilot")
+    assert line.endswith(""" "--interactive=$(cat '/tmp/a b/p.md')\"""")
+    assert "'--name=A name'" in line and "'--deny-tool=shell(git push)'" in line
+
+
+def test_the_sheet_names_copilot_and_says_what_it_can_and_cannot_refuse(
+    copilot_cfg, support, checkout, claude
+):
+    cfg = copilot_cfg
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    plan = handoff.plan(item["id"], cfg, lambda: needs(cfg), NOW)
+    assert (plan["status"], plan["text"], plan["agent"]) == ("ok", "", "copilot")
+    facts = dict(plan["facts"])
+    assert list(facts) == ["Agent", "Folder", "May change", "Reports back"]
+    assert facts["Agent"] == "GitHub Copilot, in Terminal"
+    assert "new git worktree" in facts["Folder"]
+    may = facts["May change"]
+    assert "your own Copilot settings" in may and "Claude" not in may
+    assert "refuse `git push` and `gh release`" in may
+    assert "asks you in the terminal" in may and "send nothing" in may
+    # The command is shown whole: the worktree git makes, then Copilot in it.
+    tree = os.path.join(checkout + ".worktrees", "deskboard-00000000")
+    kept_prompt = os.path.join(support, "handoffs", handoff.SAMPLE_ID + ".md")
+    assert plan["command"] == (
+        "cd %s && git worktree add -b deskboard-00000000 %s && cd %s && "
+        "%s --session-id %s '--name=Hand-off: failing checks on website#12' "
+        "'--deny-tool=shell(git push)' '--deny-tool=shell(gh release)' "
+        '"--interactive=$(cat %s)"'
+        % (checkout, tree, tree, cfg["handoff"]["bin"], handoff.SAMPLE_ID, kept_prompt)
+    )
+    assert "price cache" not in plan["command"]
+    # The prompt is the same one: only who is given it changed.
+    cfg["handoff"].update(agent="claude", bin=claude["bin"])
+    again = handoff.plan(item["id"], cfg, lambda: needs(cfg), NOW)
+    assert (again["agent"], again["prompt"]) == ("claude", plan["prompt"])
+
+
+def test_without_a_worktree_copilot_runs_in_the_checkout_itself(
+    copilot_cfg, support, checkout, tmp_path
+):
+    cfg = copilot_cfg
+    cfg["handoff"].update(worktree=False, permission_mode="plan", terminal="iTerm")
+    github(support, review=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    plan = handoff.plan(item["id"], cfg, lambda: needs(cfg), NOW)
+    facts = dict(plan["facts"])
+    assert facts["Agent"] == "GitHub Copilot, in iTerm"
+    assert "new git worktree" not in facts["Folder"] and "plan mode" in facts["May change"]
+    assert "git worktree" not in plan["command"]
+    assert plan["command"].startswith(
+        "cd %s && %s --session-id " % (checkout, cfg["handoff"]["bin"])
+    )
+    assert " --mode plan " in plan["command"]
+    assert "worktree" not in plan["prompt"]
+
+    assert started(cfg, item, opener=run_script)["status"] == "ok"
+    args, cwd = ran({"out": tmp_path / "ran"})
+    assert cwd == os.path.realpath(checkout)
+    assert not os.path.exists(checkout + ".worktrees")
+    assert args[:2] == ["--session-id", SESSION] and args[3:5] == ["--mode", "plan"]
+
+
+def test_a_missing_copilot_is_said_by_its_own_name(copilot_cfg, support, tmp_path):
+    cfg = copilot_cfg
+    github(support, review=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    for missing in ("", str(tmp_path / "no" / "copilot")):
+        cfg["handoff"]["bin"] = missing
+        plan = handoff.plan(item["id"], cfg, lambda: needs(cfg), NOW)
+        assert plan["status"] == "error" and "agent" not in plan
+        assert plan["text"] == (
+            "copilot was not found. Install the GitHub Copilot CLI, or set bin under [handoff]."
+        )
+        # There is no falling back to the other agent, whatever is installed.
+        assert started(cfg, item, "Review it.")["status"] == "error"
+    assert kept(support) == []
+
+
+@needs_git
+def test_start_runs_copilot_in_a_worktree_git_made_with_the_prompt_as_one_value(
+    settings, support, tmp_path
+):
+    checkout = real_checkout(tmp_path / "code" / "website")
+    copilot = stand_in(tmp_path, name="copilot")
+    settings["handoff"].update(agent="copilot", folders=[checkout], bin=copilot["bin"])
+    settings["journal"]["git"] = False
+    settings["sources"]["github"]["refresh_seconds"] = 1e9
+    github(support, review=[pr(HOSTILE)])
+    (item,) = needs(settings)
+    edited = "--yolo\n$(touch pwned) `touch pwned` ; touch pwned\n'\"Review it.\n"
+    found = started(settings, item, edited, opener=run_script)
+    assert found == {"id": item["id"], "status": "ok", "text": "", "session": SESSION}
+
+    args, cwd = ran(copilot)
+    tree = os.path.join(checkout + ".worktrees", "deskboard-" + SESSION[:8])
+    assert cwd == os.path.realpath(tree)
+    # The prompt is the value of one flag, whole, whatever it starts with or holds.
+    assert args == [
+        "--session-id",
+        SESSION,
+        "--name=Hand-off: review of website#12",
+        "--deny-tool=shell(git push)",
+        "--deny-tool=shell(gh release)",
+        "--interactive=" + edited.rstrip("\n"),
+    ]
+    for folder in (checkout, tree, str(tmp_path), os.getcwd()):
+        assert not os.path.exists(os.path.join(folder, "pwned"))
+    # It is a worktree of the checkout, on a branch of its own: the checkout stays where it was.
+    listed_trees = subprocess.run(
+        ["git", "-C", checkout, "worktree", "list", "--porcelain"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
+    assert "branch refs/heads/deskboard-" + SESSION[:8] in listed_trees
+    with open(os.path.join(handoff.folder_of(support), item["id"] + ".json")) as f:
+        record = json.load(f)
+    assert (record["agent"], record["repo"], record["folder"]) == ("copilot", "website", checkout)
+    # The script is over: the stand-in ended at once, before any turn was logged.
+    assert os.path.exists(os.path.join(handoff.folder_of(support), SESSION + handoff.ENDED))
+
+
+def test_a_worktree_that_cannot_be_made_starts_no_copilot(copilot_cfg, support, checkout, tmp_path):
+    # ``checkout`` only looks like a repository, so git makes no worktree of it.
+    cfg = copilot_cfg
+    github(support, review=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item, opener=run_to_its_end)["status"] == "ok"
+    assert not (tmp_path / "ran" / "args").exists()
+    assert not os.path.exists(checkout + ".worktrees")
+    # The terminal shows why. The board knows the script is over, and the item comes back.
+    found = handoff.states(support, EMPTY, NOW + 5, cfg["sources"])
+    assert found[item["id"]] == {
+        "session": SESSION,
+        "app": "copilot",
+        "state": "ended",
+        "what": None,
+        "since": NOW,
+    }
+
+
+WORKSPACE = "id: %s\ncwd: %s\nrepository: acme/website\nname: 'Hand-off: review of website#12'\n"
+
+
+def copilot_log(copilot, checkout, events, at=NOW, session=SESSION):
+    """The session of a Copilot hand-off, as the CLI writes it in its worktree."""
+    cwd = os.path.join(checkout + ".worktrees", "deskboard-" + session[:8])
+    write_copilot(copilot, session, events, WORKSPACE % (session, cwd), at)
+
+
+def test_a_copilot_hand_off_is_followed_through_the_copilot_source(
+    copilot_cfg, support, checkout, copilot
+):
+    cfg = copilot_cfg
+    github(support, review=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item)["status"] == "ok"
+    (moving,) = board.build_state(cfg, now=NOW + 20)["inProgress"]
+    assert moving["handedOff"] == {
+        "session": SESSION,
+        "app": "copilot",
+        "state": "starting",
+        "what": None,
+        "since": NOW,
+    }
+
+    working = [
+        event(NOW + 30, "user.message", content="This is a hand-off from my Deskboard."),
+        event(NOW + 31, "assistant.turn_start", turnId="0"),
+        event(NOW + 40, "tool.execution_start", toolCallId="c1", toolName="shell", arguments={}),
+    ]
+    copilot_log(copilot, checkout, working, NOW + 40)
+    state = board.build_state(cfg, now=NOW + 45)
+    (moving,) = state["inProgress"]
+    assert moving["handedOff"] == {
+        "session": SESSION,
+        "app": "copilot",
+        "state": "running",
+        "what": None,
+        "since": NOW + 30,
+    }
+    # The lane calls the session by the name the hand-off gave it, in its repository.
+    (running,) = state["agents"]["running"]
+    assert (running["title"], running["repo"], running["app"]) == (
+        "Hand-off: review of website#12",
+        "website",
+        "copilot",
+    )
+
+    asking = working + [
+        event(NOW + 41, "tool.execution_complete", toolCallId="c1", success=True),
+        event(
+            NOW + 50,
+            "tool.execution_start",
+            toolCallId="c2",
+            toolName="ask_user",
+            arguments={"question": "Review the tests too?"},
+        ),
+    ]
+    copilot_log(copilot, checkout, asking, NOW + 50)
+    state = board.build_state(cfg, now=NOW + 60)
+    assert [n["title"] for n in state["needsYou"]] == ["Review the tests too?"]
+    assert state["inProgress"][0]["handedOff"]["state"] == "waiting"
+    assert state["inProgress"][0]["handedOff"]["what"] == "Review the tests too?"
+
+    finished = asking + [
+        event(NOW + 70, "tool.execution_complete", toolCallId="c2", success=True),
+        event(NOW + 80, "session.task_complete", summary="The review is written. It is short."),
+    ]
+    copilot_log(copilot, checkout, finished, NOW + 80)
+    state = board.build_state(cfg, now=NOW + 90)
+    assert state["inProgress"] == []
+    (back,) = state["needsYou"]
+    assert (back["id"], back["handedOff"]["state"], back["handedOff"]["app"]) == (
+        item["id"],
+        "finished",
+        "copilot",
+    )
+    assert "handed off" not in file_text(support) and "finished" in file_text(support)
+    # The prompt it was given is kept, and the sheet that shows it again names Copilot.
+    sent = handoff.sent(item["id"])
+    assert (sent["status"], sent["agent"]) == ("sent", "copilot")
+    assert sent["facts"][0] == ["Agent", "GitHub Copilot"]
+
+
+def test_a_copilot_hand_off_is_not_followed_where_copilot_sessions_are_not_read(
+    copilot_cfg, support, checkout
+):
+    cfg = copilot_cfg
+    github(support, review=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item)["status"] == "ok"
+    sources, sessions = cfg["sources"], cfg["sources"]["copilot_sessions"]
+
+    def seen(**changed):
+        told = dict(sources, copilot_sessions=dict(sessions, **changed))
+        return list(handoff.states(support, EMPTY, NOW, told))
+
+    assert seen() == [item["id"]]
+    assert seen(enabled=False) == []
+    # Copilot names a session's repository after its remote, or after its folder with none.
+    assert seen(ignore_repos=["website"]) == []
+    assert seen(ignore_repos=["api"]) == [item["id"]]
+    off = dict(sources["claude_sessions"], enabled=False, ignore_repos=["website"])
+    assert list(handoff.states(support, EMPTY, NOW, dict(sources, claude_sessions=off))) == [
+        item["id"]
+    ]
+
+
+def test_the_folder_is_also_found_where_a_copilot_session_ran(settings, tmp_path, copilot):
+    target = handoff.target_of(PULL)
+    assert handoff.find_folder(target, settings) is None
+    here = git_folder(tmp_path / "work" / "site")
+    other = git_folder(tmp_path / "work" / "api", "https://github.com/acme/api.git")
+    write_copilot(copilot, "s-other", [], "cwd: %s\ngit_root: %s\n" % (other, other), NOW)
+    # A session in a folder under the checkout, one with no folder, and one that is no path.
+    write_copilot(copilot, "s-none", [], "id: s-none\n", NOW + 1)
+    write_copilot(copilot, "s-odd", [], "cwd: relative/path\n", NOW + 2)
+    assert handoff.find_folder(target, settings) is None
+    write_copilot(copilot, "s-here", [], "cwd: %s\n" % os.path.join(here, "docs"), NOW + 3)
+    assert handoff.find_folder(target, settings) == here
+    assert handoff.copilot_folders(settings["sources"]["copilot_sessions"])[:1] == [
+        os.path.join(here, "docs")
+    ]
+
+
+def test_a_removed_copilot_worktree_still_says_where_its_checkout_is(settings, tmp_path, copilot):
+    here = git_folder(tmp_path / "work" / "site")
+    gone = os.path.join(here + ".worktrees", "deskboard-12345678")
+    write_copilot(copilot, "s-gone", [], "cwd: %s\ngit_root: %s\n" % (gone, gone), NOW)
+    assert handoff.copilot_folders(settings["sources"]["copilot_sessions"]) == [gone, here]
+    assert handoff.find_folder(handoff.target_of(PULL), settings) == here
+
+
+def test_copilot_folders_survive_a_folder_that_is_not_there(settings):
+    sessions = dict(settings["sources"]["copilot_sessions"], sessions_dir="/nonexistent/[x]/*")
+    assert handoff.copilot_folders(sessions) == []
+
+
+def test_launch_print_shows_the_copilot_command_and_starts_nothing(
+    config_file, support, claude, capsys, tmp_path
+):
+    copilot = stand_in(tmp_path, name="copilot")
+    with open(config_file) as f:
+        told = f.read().replace("[handoff]\n", '[handoff]\nagent = "copilot"\n')
+    with open(config_file, "w") as f:
+        f.write(told.replace(claude["bin"], copilot["bin"]))
+    github(support, failing=[pr("Add a price cache")], at=time.time())
+    (item,) = collected(config_file, capsys)["needsYou"]
+    assert cli.main(["--config", config_file, "launch", "--item", item["id"], "--print"]) == 0
+    out = capsys.readouterr().out
+    assert "Agent: GitHub Copilot, in Terminal\n" in out
+    assert "git worktree add -b deskboard-00000000 " in out
+    assert "'--deny-tool=shell(git push)'" in out and '"--interactive=$(cat ' in out
+    assert kept(support) == [] and not (tmp_path / "ran" / "args").exists()
