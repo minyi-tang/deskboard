@@ -79,14 +79,19 @@ def assert_content_is_shown(seen, state):
     """The first thing in every list the state holds is on the screen, in its own panel."""
     wanted = state["board"]["panels"]
     panels = seen["panels"]
-    assert seen["headline"] == flat(state["headline"])
+    # Ivory puts a calm line where the headline is, and leaves out the line of tool and repo under each agent.
+    ivory = state["board"].get("theme") == "ivory"
+    if ivory:
+        assert seen["headline"] and seen["headline"] != flat(state["headline"])
+    else:
+        assert seen["headline"] == flat(state["headline"])
     if "needs_you" in wanted and state["needsYou"]:
         assert flat(state["needsYou"][0]["title"]) in panels["needs_you"]["text"]
     if "agents" in wanted:
         for lane in LANES:
             for session in state["agents"][lane][:1]:
                 assert flat(session["title"]) in panels["agents"]["text"], lane
-                assert session["tool"] in panels["agents"]["text"], lane
+                assert ivory or session["tool"] in panels["agents"]["text"], lane
     today = state["today"] or {}
     if "today" in wanted:
         for entry in [today.get("now")] + (today.get("next") or [])[:1]:
@@ -537,6 +542,56 @@ def test_a_theme_the_page_does_not_know_draws_the_default(built, page_board):
     for theme in ("neon", None, 7):
         page_board.render(dict(built["roomy"], board=dict(built["roomy"]["board"], theme=theme)))
         assert page_board.page.evaluate(PLACED, PANEL_IDS)["theme"] == "slate"
+
+
+def test_accent_text_is_mixed_toward_black_on_ivory_and_toward_white_on_the_dark_themes(
+    built, page_board
+):
+    accent = "#4C8DFF"
+    for theme, toward in (("slate", "white"), ("graphite", "white"), ("ivory", "black")):
+        board = dict(built["roomy"]["board"], theme=theme, accent=accent)
+        page_board.render(dict(built["roomy"], board=board))
+        mixed = page_board.page.evaluate(
+            "document.documentElement.style.getPropertyValue('--accent-text')"
+        )
+        assert accent.lower() in mixed.lower() and toward in mixed, (theme, mixed)
+
+
+AGENTS_LOOK = """
+() => {
+  const shown = (el) => el.getClientRects().length > 0;
+  const agents = document.getElementById('agents');
+  return {
+    headline: document.getElementById('headline').textContent,
+    where: [...agents.querySelectorAll('.where')].filter(shown).length,
+    running: [...agents.querySelectorAll('.lane.running .card, .lane.running .row')].filter(shown).length,
+    towers: [...agents.querySelectorAll('.lane.running .px')].filter(shown).length,
+    tool: agents.textContent.includes('Claude'),
+  };
+}"""
+
+
+@pytest.mark.parametrize("name", ["roomy", "busy"])
+def test_ivory_swaps_the_headline_and_agent_lines_and_switching_back_restores_them(
+    name, built, page_board
+):
+    """Cards (roomy) and rows (busy): switching the theme either way redraws the board as that theme draws it."""
+    state = built[name]
+    drawn = {}
+    for theme in ("slate", "ivory", "slate", "ivory"):
+        page_board.render(dict(state, board=dict(state["board"], theme=theme)))
+        look = page_board.page.evaluate(AGENTS_LOOK)
+        assert look["running"] > 0
+        if theme == "ivory":
+            assert look["headline"] and look["headline"] != state["headline"]
+            assert look["where"] == 0 and not look["tool"]
+            assert look["towers"] == look["running"]
+        else:
+            assert look["headline"] == state["headline"]
+            assert look["where"] > 0 and look["tool"]
+            assert look["towers"] == 0
+        # The same theme draws the same board each time, the calm line included.
+        assert drawn.setdefault(theme, look) == look
 
 
 def test_an_old_state_is_still_drawn_days_later(built, page_board):
