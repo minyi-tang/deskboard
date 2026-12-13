@@ -9,7 +9,8 @@ form ``todo.md`` uses::
     - [x] Which database? (11:05, no longer listed)
 
 ``[ ]`` needs the user, ``[>]`` is in someone else's hands for now, ``[x]`` is
-done. A line ends in a comment the board reads: the item's id and mark, when the
+done: its source no longer lists it, or the user closed it. A line ends in a
+comment the board reads: the item's id and mark, when the
 line last changed, where the item comes from and why it changed. The words in
 front of it are for people; the board takes from them only the title of an item
 its source no longer lists.
@@ -53,6 +54,8 @@ WHY = {
     "handed": "handed to an agent",
     "finished": "the agent finished",
     "ended": "the agent's session ended",
+    "result": "the agent left a result",
+    "closed": "you closed the agent's result",
 }
 # The first word of a commit for each of them.
 VERBS = {
@@ -66,10 +69,15 @@ VERBS = {
     "handed": "Handed off",
     "finished": "Back",
     "ended": "Back",
+    "result": "Back",
+    "closed": "Closed",
 }
 # What became of a hand-off, as deskboard.handoff tells it: the agent still has the item, or
-# it finished, or its session ended before that.
-WORKING, FINISHED, ENDED = "working", "finished", "ended"
+# it finished, or its session ended before that, or it is over and left a result to read.
+WORKING, FINISHED, ENDED, RESULT = "working", "finished", "ended", "result"
+# Why a line is done by the user's own hand. Such a line stays done while its source lists
+# the item unchanged; a line that is done for any other reason is back when it is listed.
+KEPT = ("closed",)
 # The mark of a line with nothing about it that could change.
 UNMARKED = token()
 TITLE_CHARS = 160
@@ -258,7 +266,8 @@ def start(support, now):
     earlier = [d for d in days(support) if oldest <= d < day]
     carried = {}
     for key, entry in (read(support, earlier[-1]) if earlier else {}).items():
-        if entry["state"] != DONE and entry["kind"] != SESSION:
+        # What the user closed is carried too: without its line the item would be new tomorrow.
+        if (entry["state"] != DONE or entry["why"] in KEPT) and entry["kind"] != SESSION:
             carried[key] = entry
     return day, carried, True
 
@@ -280,6 +289,11 @@ def away(entry, mark):
     return bool(entry) and entry["state"] == AWAY and entry["mark"] == mark
 
 
+def kept(entry, mark):
+    """Whether the user closed the item of ``entry``, and nothing about it changed since."""
+    return bool(entry) and entry["state"] == DONE and entry["why"] in KEPT and entry["mark"] == mark
+
+
 def settle(entries, items, reporting, now, back_after, held=None):
     """Pure: the day's entries after one look at what the sources list, and what changed.
 
@@ -289,9 +303,11 @@ def settle(entries, items, reporting, now, back_after, held=None):
     long, in seconds, an item the user opened stays out of Needs you while its
     source still lists it. ``held`` says what became of each item handed to an
     agent: while the agent works the item stays out, however long that takes,
-    and it comes back when the session finished or ended. A handed-off item that
-    ``held`` does not name is waited for like one the user opened. The changes
-    are ``(why, title)`` pairs, for the history.
+    and it comes back when the session finished or ended, with the result it
+    left when there is one. A handed-off item that ``held`` does not name is
+    waited for like one the user opened. A line the user closed stays done
+    until its item changes, or leaves its source's list. The changes are
+    ``(why, title)`` pairs, for the history.
     """
     now = int(now)
     held = held or {}
@@ -307,10 +323,14 @@ def settle(entries, items, reporting, now, back_after, held=None):
         if entry["kind"] == SESSION:
             pass
         elif item is None:
-            if entry["state"] != DONE and entry["kind"] in reporting:
+            # A line the user closed says "gone" too: listed again later, the item is back.
+            if (entry["state"] != DONE or entry["why"] in KEPT) and entry["kind"] in reporting:
                 entry = moved(entry, DONE, "gone")
+        elif kept(entry, item["mark"]):
+            pass
         elif entry["state"] == DONE:
-            entry = moved(entry, OPEN, "again", item["mark"])
+            why = "changed" if entry["why"] in KEPT else "again"
+            entry = moved(entry, OPEN, why, item["mark"])
         elif entry["state"] == AWAY and entry["why"] == "handed" and held.get(key) == WORKING:
             # The agent has it. What changes meanwhile is the agent's to see, not a reason to return.
             if entry["mark"] != item["mark"]:
@@ -318,9 +338,14 @@ def settle(entries, items, reporting, now, back_after, held=None):
         elif (
             entry["state"] == AWAY
             and entry["why"] == "handed"
-            and held.get(key) in (FINISHED, ENDED)
+            and held.get(key) in (FINISHED, ENDED, RESULT)
         ):
             entry = moved(entry, OPEN, held[key], item["mark"])
+        elif (
+            entry["state"] == OPEN and entry["why"] in (FINISHED, ENDED) and held.get(key) == RESULT
+        ):
+            # The result was written after the item came back: its line says so from now on.
+            entry = moved(entry, OPEN, RESULT, item["mark"])
         elif entry["state"] == AWAY and entry["mark"] != item["mark"]:
             entry = moved(entry, OPEN, "changed", item["mark"])
         elif entry["state"] == AWAY and now - entry["at"] >= back_after:
@@ -496,6 +521,9 @@ def opened(support, item_id, mark, now, git=True):
         if entry["state"] == AWAY and entry["why"] == "handed":
             # Looking at what an agent is doing does not take the item back from it.
             return False
+        if entry["why"] == RESULT:
+            # Nor does opening the pull request answer what the agent left: that is closed.
+            return False
         entries[item_id] = dict(entry, state=AWAY, at=int(now), why="opened")
         write(support, day, fit(entries))
         if git:
@@ -526,6 +554,28 @@ def handed(support, item_id, mark, title, kind, now, git=True):
         write(support, day, fit(entries))
         if git:
             commit(support, message(day, [("handed", entries[item_id]["title"])]))
+    return True
+
+
+def closed(support, item_id, mark, now, git=True):
+    """The user read what an agent left for an item and closed it: its line becomes ``[x]``.
+
+    Only a line that says the agent left a result can be closed. Raises
+    ValueError for anything the board never hands out. Returns False when
+    today's file has no such line: the item left, or changed since the page
+    drew it.
+    """
+    if not (is_token(item_id) and is_token(mark)):
+        raise ValueError("not an item of the board")
+    with locked(support, wait=3.0):
+        day, entries, _ = start(support, now)
+        entry = entries.get(item_id)
+        if not entry or entry["state"] != OPEN or entry["why"] != RESULT or entry["mark"] != mark:
+            return False
+        entries[item_id] = dict(entry, state=DONE, at=int(now), why="closed")
+        write(support, day, fit(entries))
+        if git:
+            commit(support, message(day, [("closed", entry["title"])]))
     return True
 
 

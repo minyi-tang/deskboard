@@ -952,7 +952,10 @@ def test_only_an_items_own_button_names_it_and_only_by_what_the_state_gave(name,
     on = state["inProgress"] is not None
     if "needs_you" in state["board"]["panels"]:
         for row, item in zip(seen["queue"], drawn_needs(state)):
-            named = [item["id"], item["mark"]] if on and row["link"] else None
+            # An item an agent left a result for is answered in the result's sheet: its own
+            # button opens the pull request and tells the journal nothing.
+            came = (item.get("handedOff") or {}).get("result")
+            named = [item["id"], item["mark"]] if on and row["link"] and not came else None
             assert row["named"] == named, item["title"]
         for row, item in zip(seen["rows"], state["inProgress"] or []):
             assert row["named"] == ([item["id"], item["mark"]] if row["link"] else None)

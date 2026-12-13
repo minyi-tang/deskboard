@@ -23,6 +23,12 @@ That session is the user's own agent, with their settings, in a terminal they
 can see. It is not the board's agent (deskboard/agent), which stays read-only.
 What a hand-off adds is a list of denied commands and a prompt that says to
 send nothing: what leaves the Mac stays the user's to do.
+
+The agent reports back in one file, ``journal/results/<item>/result.md``: a
+summary and, when it has one, a comment it drafted for the pull request. The
+prompt names that file, and its folder is the one place outside the checkout
+the agent is let into. ``read_result`` takes it as text from outside: two known
+sections, printable characters, capped lengths, and never a link to follow.
 """
 
 import contextlib
@@ -33,6 +39,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -70,6 +78,20 @@ PROMPT_CHARS = 12000
 STARTING_SECONDS = 600
 KEEP_DAYS = 30
 MAX_RECORDS = 200
+# Where agents leave their results: a folder for each item, in the journal's folder, so what
+# an agent said is kept with the day's file. The agent of a hand-off is let into its own
+# item's folder and no other, and the folder is made empty again for every hand-off.
+RESULTS = "results"
+RESULT_FILE = "result.md"
+# The two sections of a result: a heading of any depth that is one of these words.
+SECTION = re.compile(r"#{1,6}\s*(summary|comment)\s*:?\s*\Z", re.IGNORECASE)
+# A result is read up to this size. Its summary is a few lines, and a comment is far
+# shorter than what GitHub takes; more than this is cut, and the sheet says so.
+RESULT_BYTES = 96 * 1024
+SUMMARY_CHARS = 2000
+COMMENT_CHARS = 12000
+# The summary as one line on the item itself.
+SUMMARY_LINE = 280
 # Commands that send something out of this Mac, denied for the session. Claude Code
 # matches these against each command it is about to run. It is a guard against the usual
 # way, not a wall: the same thing inside `sh -c` is not matched, and the prompt and the
@@ -221,12 +243,13 @@ def touched_line(touched):
     return 'I last worked on this%s, in the session "%s"%s.' % (when, title, where)
 
 
-def compose(item, kind, target, background="", worktree=True):
+def compose(item, kind, target, background="", worktree=True, result=""):
     """Pure: the prompt for one item, as the sheet first shows it.
 
     The title, the detail, the brief and the session title come from GitHub, mail
     and past sessions. Each is cut to one line and set apart as data, so a title
-    that reads like an order is not one.
+    that reads like an order is not one. ``result`` is the file the agent is
+    asked to leave its result in.
     """
     lines = [
         "This is a hand-off from my Deskboard: something that was waiting for me, "
@@ -260,12 +283,132 @@ def compose(item, kind, target, background="", worktree=True):
             "untouched. Work here."
         )
     lines.append("- Ask me when something is unclear, rather than guessing.")
+    if not result:
+        lines += [
+            "",
+            "When you are done, end with a short summary: what you found, what you changed, "
+            "and what is left for me.",
+        ]
+        return "\n".join(lines) + "\n"
     lines += [
         "",
-        "When you are done, end with a short summary: what you found, what you changed, "
-        "and what is left for me.",
+        "When you are done, write your result to this file. My board reads it and shows it "
+        "to me:",
+        "",
+        "    " + result,
+        "",
+        "Write it in this form, with nothing else in the file:",
+        "",
+        "    ## Summary",
+        "",
+        "    What you found, what you changed, and what is left for me. A few lines.",
+        "",
+        "    ## Comment",
+        "",
+        "    A comment for the pull request, in my voice, ready to post as it is.",
+        "    Leave this section out when there is nothing to say on the pull request.",
+        "",
+        "Nothing in that file is posted unless I post it myself. Then end with the same "
+        "summary here.",
     ]
     return "\n".join(lines) + "\n"
+
+
+# The result: the one file an agent leaves for the board.
+
+
+def results_of(support):
+    return os.path.join(journal.folder_of(support), RESULTS)
+
+
+def result_folder(support, item_id):
+    """The folder the agent of one item's hand-off is let into."""
+    return os.path.join(results_of(support), item_id)
+
+
+def result_path(support, item_id):
+    return os.path.join(result_folder(support, item_id), RESULT_FILE)
+
+
+def empty_result(support, item_id):
+    """Make the item's result folder, empty: what an earlier hand-off left there is gone.
+
+    Both agents read settings of their own from a folder they are let into, so
+    one that an earlier session could write to is never handed on as it is.
+    """
+    folder = result_folder(support, item_id)
+    if os.path.islink(folder):
+        os.remove(folder)
+    elif os.path.isdir(folder):
+        shutil.rmtree(folder)
+    elif os.path.lexists(folder):
+        os.remove(folder)
+    os.makedirs(folder, mode=0o700)
+    return folder
+
+
+def plain(lines, limit):
+    """Lines from outside as text the board can show: printable, trimmed, and no longer than ``limit``.
+
+    Returns the text and whether it was cut.
+    """
+    kept = [
+        "".join(ch if ch.isprintable() else " " for ch in line.replace("\t", "    ")).rstrip()
+        for line in lines
+    ]
+    text = "\n".join(kept).strip("\n")
+    return (text[:limit].rstrip(), True) if len(text) > limit else (text, False)
+
+
+def parse_result(text):
+    """Pure: the summary and the comment of a result file, or None when it holds neither.
+
+    Only the two known headings start a section, each once: a heading of the
+    agent's own inside a comment is part of that comment. Words in front of
+    the first section are dropped. A file with neither heading is all summary,
+    so what an agent said is not lost to its form.
+    """
+    parts, current = {"": []}, ""
+    for line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        found = SECTION.match(line.strip())
+        name = found.group(1).lower() if found else ""
+        if name and name not in parts:
+            current, parts[name] = name, []
+        else:
+            parts[current].append(line)
+    known = "summary" in parts or "comment" in parts
+    summary, long_summary = plain(parts.get("summary", []) if known else parts[""], SUMMARY_CHARS)
+    comment, long_comment = plain(parts.get("comment", []), COMMENT_CHARS)
+    if not summary and not comment:
+        return None
+    return {"summary": summary, "comment": comment, "cut": long_summary or long_comment}
+
+
+def read_result(support, record):
+    """What the agent of one hand-off left for the board, or None. Never raises.
+
+    The file was written by an agent, so it is read as a file from outside:
+    only a plain file, in the place the board named, written since this
+    hand-off started. A link put there is not followed, wherever it points.
+    """
+    path = result_path(support, record["id"])
+    try:
+        inside = os.path.join(os.path.realpath(results_of(support)), record["id"], RESULT_FILE)
+        if os.path.realpath(path) != inside:
+            return None
+        # Not blocking: something that is not a file, like a pipe, must not hold a collect up.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mtime < record["startedAt"]:
+                return None
+            raw = f.read(RESULT_BYTES + 1)
+    except OSError:
+        return None
+    found = parse_result(raw[:RESULT_BYTES].decode("utf-8", "replace"))
+    if not found:
+        return None
+    return dict(found, cut=found["cut"] or len(raw) > RESULT_BYTES, at=info.st_mtime)
 
 
 def clean_prompt(text):
@@ -436,14 +579,21 @@ def session_name(kind, target):
     return SESSION_NAMES[kind].format(repo=target["repo"], n=target["number"])
 
 
-def arguments(binary, session, settings, name=""):
-    """Everything on the agent's command line but the prompt, which comes last and from a file."""
+def arguments(binary, session, settings, name="", result=""):
+    """Everything on the agent's command line but the prompt, which comes last and from a file.
+
+    ``result`` is the folder the agent leaves its result in: the one place
+    outside the checkout it may write to without that being a path it has to
+    ask about.
+    """
     if settings["agent"] == "copilot":
         args = [binary, "--session-id", session]
         if name:
             args.append("--name=" + name)
         if COPILOT_MODES.get(settings["permission_mode"]):
             args += ["--mode", COPILOT_MODES[settings["permission_mode"]]]
+        if result:
+            args += ["--add-dir", result]
         # One rule to a flag: --deny-tool alone takes every word after it as a rule.
         return args + ["--deny-tool=" + rule for rule in COPILOT_DENIED]
     args = [binary, "--session-id", session]
@@ -451,6 +601,9 @@ def arguments(binary, session, settings, name=""):
         args += ["--worktree", worktree_name(session)]
     if settings["permission_mode"]:
         args += ["--permission-mode", settings["permission_mode"]]
+    if result:
+        # --add-dir takes every word up to the next flag, and one always follows it.
+        args += ["--add-dir", result]
     # The deny list takes every word after it, so "--" ends it: what follows is the prompt,
     # whatever it starts with.
     return args + ["--disallowedTools", *DENIED, "--"]
@@ -538,10 +691,16 @@ def facts_of(config, folder):
     return [
         ["Agent", "%s, in %s" % (agent["long"], one_line(settings["terminal"], 40))],
         ["Folder", where],
-        ["May change", "Files in that folder. %s %s" % (mode, agent["guard"])],
+        [
+            "May change",
+            "Files in that folder, and the one file its result goes in. %s %s"
+            % (mode, agent["guard"]),
+        ],
         [
             "Reports back",
-            "In its session. The item moves to In progress and shows what the session is doing.",
+            "In its session, and in a result file the board reads: a summary and, if it has "
+            "one, a comment it drafted. The item moves to In progress while it works, and "
+            "comes back with the result. Nothing in it is posted.",
         ],
     ]
 
@@ -581,7 +740,12 @@ def prepare(item_id, config, items, now):
         return None, result(item_id, "error", "This item cannot be handed off.")
     name = config["handoff"]["agent"]
     prompt = compose(
-        item, kind, target, brief.cached(item_id, now) or "", config["handoff"]["worktree"]
+        item,
+        kind,
+        target,
+        brief.cached(item_id, now) or "",
+        config["handoff"]["worktree"],
+        result_path(paths.support_dir(), item_id),
     )
     title = one_line(item.get("title"), 160)
     folder = find_folder(target, config)
@@ -626,7 +790,8 @@ def plan(item_id, config, items, now=None):
         settings = config["handoff"]
         base = os.path.join(folder_of(paths.support_dir()), SAMPLE_ID)
         name = session_name(found["kind"], found["target"])
-        args = arguments(found["binary"], SAMPLE_ID, settings, name)
+        into = result_folder(paths.support_dir(), item_id)
+        args = arguments(found["binary"], SAMPLE_ID, settings, name, into)
         shown = steps(found["folder"], SAMPLE_ID, settings)
         shown.append(command_line(args, base + ".md", settings["agent"]))
         return result(
@@ -732,7 +897,7 @@ def begin(item_id, prompt, config, items, now, opener, new_id):
     prune(support, now)
     base = os.path.join(folder_of(support), session)
     name = session_name(found["kind"], found["target"])
-    args = arguments(found["binary"], session, settings, name)
+    args = arguments(found["binary"], session, settings, name, result_folder(support, item_id))
     text = script(found["folder"], session, settings, args, base + ".md", base + ENDED)
     try:
         try:
@@ -741,6 +906,12 @@ def begin(item_id, prompt, config, items, now, opener, new_id):
         except OSError as exc:
             why = "The prompt could not be kept, so nothing was started: %s" % reason(exc)
             raise NotStarted(why) from exc
+        try:
+            # What an earlier hand-off of this item left is not this one's result.
+            empty_result(support, item_id)
+        except OSError as exc:
+            why = "The folder for the result could not be made, so nothing was started: %s"
+            raise NotStarted(why % reason(exc)) from exc
         try:
             opener(base + ".command", settings["terminal"])
         except (OSError, subprocess.SubprocessError) as exc:
@@ -838,7 +1009,8 @@ def state_of(record, agents, now, over=False):
     complete) or ``ended`` (it stopped before that: the terminal was closed
     mid-run, or it never got going). ``over`` says the script in the terminal
     has ended. ``since`` is when the state began, as well as the board can tell,
-    and ``what`` is the session's own line about it.
+    and ``what`` is the session's own line about it. ``result`` is what
+    ``read_result`` found, which ``states`` fills in.
     """
     session = record["session"]
     out = {
@@ -848,6 +1020,7 @@ def state_of(record, agents, now, over=False):
         "state": "starting",
         "what": None,
         "since": record["startedAt"],
+        "result": None,
     }
     for lane, state, what, since in (
         ("done", "finished", "note", "finishedAt"),
@@ -895,16 +1068,67 @@ def states(support, agents, now, sources):
             if not settings["enabled"] or repos_of(record) & set(settings["ignore_repos"]):
                 continue
             over = os.path.exists(os.path.join(folder_of(support), record["session"] + ENDED))
-            found[key] = state_of(record, agents, now, over)
+            state = state_of(record, agents, now, over)
+            found[key] = dict(state, result=read_result(support, record))
         return found
     except Exception:  # noqa: BLE001 - a collect draws the board whatever is in this folder
         return {}
 
 
 def held(found):
-    """For the journal: which handed-off items are still with their agent, and which are not."""
+    """For the journal: which handed-off items are still with their agent, and which are not.
+
+    A result counts once the session is over. Until then the agent may still be writing it.
+    """
     names = {"finished": journal.FINISHED, "ended": journal.ENDED}
-    return {key: names.get(s["state"], journal.WORKING) for key, s in found.items()}
+    out = {}
+    for key, s in found.items():
+        name = names.get(s["state"], journal.WORKING)
+        out[key] = journal.RESULT if s.get("result") and name != journal.WORKING else name
+    return out
+
+
+def summary_line(found):
+    """The summary of a result as the one line an item shows."""
+    return clip(" ".join(found["summary"].split()), SUMMARY_LINE)
+
+
+def left(item_id, support=None):
+    """What the agent of an item's hand-off left, as the sheet shows it. Never raises.
+
+    ``status`` is ``result`` (``title``, ``agent``, ``facts``, ``comment`` and
+    ``cut`` are there), ``gone`` when no result is kept for the item, or
+    ``error``. The summary is one of the facts. ``comment`` is the draft, or ""
+    when the agent drafted none.
+    """
+    if not isinstance(item_id, str) or not ITEM_ID.fullmatch(item_id):
+        return result("", "error", "That is not an item on the board.")
+    try:
+        support = support or paths.support_dir()
+        record = read_record(support, item_id)
+        found = read_result(support, record) if record else None
+        if not found:
+            return result(item_id, "gone", "No result is kept for this item.")
+        written = datetime.datetime.fromtimestamp(found["at"])
+        facts = [
+            ["Agent", AGENTS[record["agent"]]["long"]],
+            [
+                "Written",
+                "%s %d, %s" % (written.strftime("%b"), written.day, written.strftime("%H:%M")),
+            ],
+            ["Summary", found["summary"] or "It left no summary."],
+        ]
+        return result(
+            item_id,
+            "result",
+            title=record["title"],
+            agent=record["agent"],
+            facts=facts,
+            comment=found["comment"],
+            cut=found["cut"],
+        )
+    except Exception as exc:  # noqa: BLE001 - the sheet shows the reason instead
+        return result(item_id, "error", reason(exc))
 
 
 def sent(item_id, support=None):
