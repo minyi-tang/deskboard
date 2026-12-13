@@ -92,6 +92,17 @@ SUMMARY_CHARS = 2000
 COMMENT_CHARS = 12000
 # The summary as one line on the item itself.
 SUMMARY_LINE = 280
+# What the user posted: one file for each item, in the journal's folder beside the results,
+# and outside the folder the agent is let into.
+POSTED = "posted"
+# GitHub takes 65,536 characters in a comment. One that is longer is refused, never cut.
+POST_CHARS = 60000
+POST_SECONDS = 30
+# What gh prints when a comment is made: its link.
+COMMENT_URL = re.compile(
+    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/pull/(\d{1,9})"
+    r"#issuecomment-(\d{1,20})(?![0-9A-Za-z])"
+)
 # Commands that send something out of this Mac, denied for the session. Claude Code
 # matches these against each command it is about to run. It is a guard against the usual
 # way, not a wall: the same thing inside `sh -c` is not matched, and the prompt and the
@@ -411,6 +422,27 @@ def read_result(support, record):
     return dict(found, cut=found["cut"] or len(raw) > RESULT_BYTES, at=info.st_mtime)
 
 
+def clean_comment(text):
+    """The comment as the user confirmed it, to post as it is or not at all.
+
+    Nothing in it is changed but its line ends and the blank lines around it:
+    what is posted is what was read. Raises ValueError with a sentence the
+    sheet can show for a comment that cannot be posted as it stands.
+    """
+    if not isinstance(text, str):
+        raise ValueError("The comment is empty, so nothing was posted.")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n").rstrip()
+    if not text.strip():
+        raise ValueError("The comment is empty, so nothing was posted.")
+    if len(text) > POST_CHARS:
+        raise ValueError(
+            "The comment is longer than %d characters, so nothing was posted." % POST_CHARS
+        )
+    if any(ch < " " and ch not in "\n\t" or "\x7f" <= ch <= "\x9f" for ch in text):
+        raise ValueError("The comment has control characters in it, so nothing was posted.")
+    return text + "\n"
+
+
 def clean_prompt(text):
     """The prompt as the user left it, made safe to keep: printable, with its lines.
 
@@ -559,6 +591,12 @@ def find_folder(target, config):
 
 
 # The command.
+
+
+def find_gh():
+    """The GitHub CLI, or None. The board starts from Finder, where PATH lacks Homebrew."""
+    path = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "/usr/bin:/bin")
+    return shutil.which("gh", path=path)
 
 
 def find_binary(config):
@@ -934,6 +972,8 @@ def begin(item_id, prompt, config, items, now, opener, new_id):
         "kind": found["kind"],
         "folder": found["folder"],
         "repo": found["target"]["repo"],
+        "owner": found["target"]["owner"],
+        "number": found["target"]["number"],
         "startedAt": now,
         "title": found["title"],
     }
@@ -973,6 +1013,7 @@ def read_record(support, item_id):
         return None
     if not isinstance(at, (int, float)) or isinstance(at, bool) or at != at:
         return None
+    owner, number = kept.get("owner"), kept.get("number")
     return {
         "id": item_id,
         "session": session,
@@ -982,6 +1023,9 @@ def read_record(support, item_id):
         "title": one_line(kept.get("title"), 160),
         "folder": kept.get("folder") if isinstance(kept.get("folder"), str) else "",
         "repo": kept.get("repo") if isinstance(kept.get("repo"), str) else "",
+        # The pull request it was about. A record from before a result could be posted has none.
+        "owner": owner if isinstance(owner, str) else "",
+        "number": number if isinstance(number, int) and not isinstance(number, bool) else 0,
     }
 
 
@@ -1109,15 +1153,24 @@ def left(item_id, support=None):
         found = read_result(support, record) if record else None
         if not found:
             return result(item_id, "gone", "No result is kept for this item.")
-        written = datetime.datetime.fromtimestamp(found["at"])
         facts = [
             ["Agent", AGENTS[record["agent"]]["long"]],
-            [
-                "Written",
-                "%s %d, %s" % (written.strftime("%b"), written.day, written.strftime("%H:%M")),
-            ],
+            ["Written", when(found["at"])],
             ["Summary", found["summary"] or "It left no summary."],
         ]
+        to, posted = "", ""
+        if found["comment"]:
+            pull, before = pull_of(record), read_posted(support, item_id)
+            if before and before["at"] >= found["at"]:
+                posted = posted_words(before)
+            elif not pull:
+                facts.append(["Posts to", "Nowhere: the board does not know its pull request."])
+            elif not find_gh():
+                why = "Nowhere: gh was not found on this Mac. Copy the comment instead."
+                facts.append(["Posts to", why])
+            else:
+                to = pull
+                facts.append(["Posts to", "%s, as a comment from your GitHub account" % to])
         return result(
             item_id,
             "result",
@@ -1126,9 +1179,165 @@ def left(item_id, support=None):
             facts=facts,
             comment=found["comment"],
             cut=found["cut"],
+            to=to,
+            posted=posted,
         )
     except Exception as exc:  # noqa: BLE001 - the sheet shows the reason instead
         return result(item_id, "error", reason(exc))
+
+
+# Posting: the one thing the board sends, and only the words the user confirmed.
+
+
+def when(at):
+    """A moment as the sheet says it: "Jan 15, 08:01"."""
+    moment = datetime.datetime.fromtimestamp(at)
+    return "%s %d, %s" % (moment.strftime("%b"), moment.day, moment.strftime("%H:%M"))
+
+
+def pull_of(record):
+    """The pull request a hand-off was about, as ``acme/website#12``, or "" when it is not known."""
+    link = "https://github.com/%s/%s/pull/%d" % (record["owner"], record["repo"], record["number"])
+    return (
+        "%s/%s#%d" % (record["owner"], record["repo"], record["number"]) if PULL.match(link) else ""
+    )
+
+
+def posted_path(support, item_id):
+    return os.path.join(journal.folder_of(support), POSTED, item_id + ".md")
+
+
+def read_posted(support, item_id):
+    """What is kept of the last post for an item: when, and whether GitHub confirmed it. Or None."""
+    try:
+        fd = os.open(posted_path(support, item_id), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            head = f.readline(400)
+    except OSError:
+        return None
+    return {"sure": head.startswith(b"<!-- posted "), "at": info.st_mtime}
+
+
+def posted_words(before):
+    """What the sheet says of a result whose comment was already sent, or may have been."""
+    if before["sure"]:
+        return "This comment was posted on %s." % when(before["at"])
+    return (
+        "A post of this comment was started on %s and did not report back. It may be on the "
+        "pull request already: look there before you post it by hand." % when(before["at"])
+    )
+
+
+def keep_posted(support, item_id, to, comment, now, link=None):
+    """Keep the words that were sent, with where and when, for the user only.
+
+    Written once before gh runs, as "posting", and again when gh has answered,
+    as "posted". So a post whose outcome is not known is never sent twice.
+    """
+    day = datetime.datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M")
+    if link is None:
+        head = "<!-- posting to %s on %s, not confirmed -->" % (to, day)
+    else:
+        head = "<!-- posted to %s on %s%s -->" % (to, day, ": " + link if link else "")
+    write_private(posted_path(support, item_id), "%s\n\n%s" % (head, comment), now)
+
+
+def post(item_id, text, config, items, now=None, gh=None, runner=subprocess.run):
+    """Post ``text`` as a comment on the item's pull request, as the user confirmed it. Never raises.
+
+    The only code in the board that sends anything, and it runs no model. It
+    posts only for an item that shows a result with a drafted comment, once for
+    each result, with the words on gh's standard input. ``status`` is
+    ``posted``; ``already`` when this result's comment was sent before, or may
+    have been; ``gone`` when the item has no result waiting; ``unknown`` when
+    gh did not answer; ``off`` or ``error`` otherwise. Only ``posted`` and
+    ``unknown`` can mean something reached GitHub. ``gh`` and ``runner`` stand
+    in for the GitHub CLI in tests.
+    """
+    now = time.time() if now is None else now
+    shown = item_id if isinstance(item_id, str) and ITEM_ID.fullmatch(item_id) else ""
+    try:
+        with starting(paths.support_dir()) as alone:
+            if not alone:
+                busy = "Something else is being started or posted. Try again in a moment."
+                return result(shown, "error", busy)
+            return send(item_id, text, config, items, now, gh, runner)
+    except Exception as exc:  # noqa: BLE001 - the sheet shows the reason instead
+        return result(shown, "error", reason(exc))
+
+
+def send(item_id, text, config, items, now, gh, runner):
+    if not isinstance(item_id, str) or not ITEM_ID.fullmatch(item_id):
+        return result("", "error", "That is not an item on the board.")
+    if not (config["handoff"]["enabled"] and config["journal"]["enabled"]):
+        return result(item_id, "off", "Hand off is off, so nothing was posted.")
+    try:
+        comment = clean_comment(text)
+    except ValueError as exc:
+        return result(item_id, "error", str(exc))
+    support = paths.support_dir()
+    # The board is collected again: which item this is, and that it still shows a result,
+    # is not taken from the page.
+    item = next((i for i in items() if i.get("id") == item_id), None)
+    if item is None or (item.get("handedOff") or {}).get("state") != journal.RESULT:
+        gone = "This item has no result waiting any more, so nothing was posted."
+        return result(item_id, "gone", gone)
+    record = read_record(support, item_id)
+    found = read_result(support, record) if record else None
+    if not found or not found["comment"]:
+        return result(item_id, "gone", "No drafted comment is kept for this item.")
+    target, to = target_of(item.get("url")), pull_of(record)
+    if not target or to.lower() != ("%(owner)s/%(repo)s#%(number)d" % target).lower():
+        wrong = "This is not the pull request the item was handed off for, so nothing was posted."
+        return result(item_id, "error", wrong)
+    before = read_posted(support, item_id)
+    if before and before["at"] >= found["at"]:
+        return result(item_id, "already", posted_words(before))
+    binary = gh or find_gh()
+    if not binary:
+        missing = "gh was not found on this Mac, so nothing was posted. Copy the comment instead."
+        return result(item_id, "error", missing)
+    keep_posted(support, item_id, to, comment, now)
+    env = dict(os.environ)
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + env.get("PATH", "/usr/bin:/bin")
+    # gh has nobody to ask here: it answers or fails.
+    env["GH_PROMPT_DISABLED"] = "1"
+    # No shell, and the words are no argument: gh reads them from its standard input.
+    args = [binary, "pr", "comment", str(target["number"])]
+    args += ["--repo", "%(owner)s/%(repo)s" % target, "--body-file", "-"]
+    try:
+        done = runner(
+            args, input=comment.encode("utf-8"), capture_output=True, timeout=POST_SECONDS, env=env
+        )
+    except subprocess.TimeoutExpired:
+        late = (
+            "gh did not answer in %d seconds, so it is not known whether the comment was "
+            "posted. Look at the pull request before you post it again." % POST_SECONDS
+        )
+        return result(item_id, "unknown", late)
+    except OSError as exc:
+        os.remove(posted_path(support, item_id))
+        return result(
+            item_id, "error", "gh could not be run, so nothing was posted: " + reason(exc)
+        )
+    if done.returncode != 0:
+        os.remove(posted_path(support, item_id))
+        said = (done.stderr or b"").decode("utf-8", "replace").strip() or "gh failed"
+        return result(item_id, "error", "GitHub did not take the comment: " + reason(said))
+    link = COMMENT_URL.search((done.stdout or b"").decode("utf-8", "replace"))
+    ours = link and ("%s/%s#%s" % link.group(1, 2, 3)).lower() == to.lower()
+    keep_posted(support, item_id, to, comment, now, link.group(0) if ours else "")
+    text = "Posted on %s." % to
+    try:
+        git = config["journal"]["git"]
+        if not journal.closed(support, item_id, item.get("mark"), now, git, why="posted"):
+            text += " The item could not be marked as done: discard its result yourself."
+    except (OSError, ValueError) as exc:
+        text += " The item could not be marked as done: %s" % reason(exc)
+    return result(item_id, "posted", text)
 
 
 def sent(item_id, support=None):

@@ -44,6 +44,7 @@ SHEET = """() => {
     readOnly: part('prompt').readOnly,
     start: state(part('start')), copy: state(part('copy')), cancel: state(part('cancel')),
     done: state(part('done')), doneSays: text(part('done')), copySays: text(part('copy')),
+    edit: state(part('edit')), startSays: text(part('start')),
     cancelSays: text(part('cancel')),
     focus: at ? at.id || at.dataset.hand || at.dataset.sent || at.dataset.result || at.tagName : null,
     planted: [...document.querySelectorAll('.pwned')].length, pwned: typeof window.__pwned,
@@ -1036,12 +1037,50 @@ def left(item, **changed):
         "facts": [["Agent", "Claude Code"], ["Written", "Jan 15, 08:01"], ["Summary", SUMMARY]],
         "comment": DRAFT,
         "cut": False,
+        "to": "",
+        "posted": "",
     }
     return dict(found, **changed)
 
 
 def see(page_board, item):
     page_board.page.locator('#needs [data-result="%s"]' % item["id"]).click()
+
+
+TO = "acme/site#5"
+EDITING = "The comment, as it will be posted. Change anything you like: nothing has been posted."
+UNHEARD = (
+    "The board did not hear back, so it is not known whether the comment was posted. "
+    "Look at the pull request before you post it again."
+)
+
+
+def can_post(found):
+    """The same answer for a Mac that can post: Python names the pull request the comment goes to."""
+    facts = found["facts"] + [["Posts to", TO + ", as a comment from your GitHub account"]]
+    return dict(found, to=TO, facts=facts)
+
+
+def forced(page_board, part):
+    """Run a button's own handler though the button is hidden or off: what the handler itself refuses."""
+    page_board.page.evaluate(
+        "(id) => { const b = document.getElementById(id), was = [b.hidden, b.disabled];"
+        " b.hidden = b.disabled = false; b.click(); [b.hidden, b.disabled] = was; }",
+        part,
+    )
+
+
+def answered(page_board, found):
+    page_board.page.evaluate("(found) => window.resultPosted(found)", found)
+
+
+def draft(page_board, state, **changed):
+    """The result sheet for an item whose drafted comment can be posted."""
+    item = came(state)
+    page_board.render(state)
+    see(page_board, item)
+    show(page_board, dict(can_post(left(item)), **changed))
+    return item
 
 
 def read(page_board, state, comment=True, **changed):
@@ -1345,7 +1384,9 @@ def test_an_item_with_a_result_is_drawn_whole_at_every_window_size(size, built, 
 
 
 @pytest.mark.parametrize("size", SIZES, ids=lambda size: "%dx%d" % size)
-@pytest.mark.parametrize("what", ["result", "result-long", "result-plain", "result-cut"])
+@pytest.mark.parametrize(
+    "what", ["result", "result-long", "result-plain", "result-cut", "result-post", "result-edit"]
+)
 def test_the_result_sheet_fits_the_window_with_everything_in_it_in_reach(
     what, size, built, open_board
 ):
@@ -1361,6 +1402,8 @@ def test_the_result_sheet_fits_the_window_with_everything_in_it_in_reach(
         ),
         "result-plain": left(item, comment="", facts=[["Summary", (LONG + "\n") * 30]]),
         "result-cut": left(item, cut=True, comment=(LONG + "\n\n") * 60),
+        "result-post": can_post(left(item)),
+        "result-edit": can_post(left(item, comment=(LONG + "\n\n") * 60)),
     }
     for theme in config.THEMES:
         page_board.render(dict(state, board=dict(state["board"], theme=theme)))
@@ -1369,6 +1412,10 @@ def test_the_result_sheet_fits_the_window_with_everything_in_it_in_reach(
         seen = sheet_of(page_board)
         assert seen["open"] and (seen["prompt"] is None) == (what == "result-plain")
         assert seen["done"] == "on" and (seen["note"] == CUT) == (what == "result-cut")
+        assert (seen["start"] == "on") == (what in ("result-post", "result-edit"))
+        if what == "result-edit":
+            page_board.page.locator("#sheet-edit").click()
+            assert sheet_of(page_board)["label"] == EDITING
         placed = page_board.page.evaluate(PLACED)
         assert tuple(placed["window"]) == size
         failed += ["%s (%s)" % (line, theme) for line in faults(placed)]
@@ -1377,3 +1424,260 @@ def test_the_result_sheet_fits_the_window_with_everything_in_it_in_reach(
         assert not sheet_of(page_board)["open"]
     where = "the %s sheet at %d by %d in %s" % (what, size[0], size[1], BROWSER)
     assert not failed, "layout of %s:\n  %s" % (where, "\n  ".join(failed))
+
+
+# Posting the comment: the one thing the board sends, and only the words that are in the box.
+
+
+def test_a_draft_that_can_be_posted_offers_post_and_edit_and_is_read_only_until_then(
+    built, page_board
+):
+    draft(page_board, built["came_back"])
+    seen = sheet_of(page_board)
+    assert seen["facts"][-2:] == ["Posts to", "acme/site#5, as a comment from your GitHub account"]
+    assert (seen["start"], seen["startSays"], seen["edit"]) == ("on", "Post to GitHub", "on")
+    assert (seen["copy"], seen["done"], seen["doneSays"]) == ("on", "on", "Discard")
+    assert (seen["label"], seen["prompt"], seen["readOnly"]) == (NOT_POSTED, DRAFT, True)
+    page = page_board.page
+    page.locator("#sheet-prompt").press("x")
+    assert sheet_of(page_board)["prompt"] == DRAFT
+    page.locator("#sheet-edit").click()
+    seen = sheet_of(page_board)
+    assert (seen["label"], seen["readOnly"], seen["edit"]) == (EDITING, False, None)
+    assert (seen["focus"], seen["start"], seen["done"]) == ("sheet-prompt", "on", "on")
+    # Opening the sheet, and editing in it, sent nothing but the question for the result.
+    assert [list(m) for m in sent_to_shell(page_board)] == [["seeResult"]]
+
+
+def test_post_sends_the_items_id_and_the_comment_as_it_stands_and_waits(built, page_board):
+    state = built["came_back"]
+    item = draft(page_board, state)
+    page = page_board.page
+    page.locator("#sheet-start").click()
+    assert sent_to_shell(page_board) == [
+        {"seeResult": item["id"]},
+        {"postResult": {"id": item["id"], "text": DRAFT}},
+    ]
+    seen = sheet_of(page_board)
+    assert (seen["note"], seen["start"], seen["cancel"]) == ("Posting.", "off", "off")
+    assert (seen["edit"], seen["done"], seen["copy"], seen["readOnly"]) == (None, None, "off", True)
+    # There is nothing to take back, and a second press sends nothing.
+    page.keyboard.press("Escape")
+    forced(page_board, "sheet-start")
+    assert sheet_of(page_board)["open"] and len(page_board.messages("postResult")) == 1
+    answered(page_board, {"id": item["id"], "status": "posted", "text": "Posted on acme/site#5."})
+    seen = sheet_of(page_board)
+    assert seen["open"] and seen["note"] == "Posted on acme/site#5."
+    assert seen["label"] == "The comment, as it was posted on acme/site#5."
+    assert (seen["prompt"], seen["readOnly"]) == (DRAFT, True)
+    assert (seen["start"], seen["edit"], seen["done"]) == (None, None, None)
+    assert (seen["copy"], seen["cancel"], seen["cancelSays"]) == ("on", "on", "Close")
+    # The item fades until the board is drawn without it. Nothing else was sent.
+    assert [row["faded"] for row in queue(page_board)["rows"]] == [True, False, False]
+    page_board.render(dict(state, needsYou=state["needsYou"][1:]))
+    assert sheet_of(page_board)["note"] == "Posted on acme/site#5."
+    page.locator("#sheet-cancel").click()
+    assert not sheet_of(page_board)["open"]
+    assert len(sent_to_shell(page_board)) == 2
+
+
+def test_what_is_posted_is_the_box_as_it_stands_after_an_edit(built, page_board):
+    item = draft(page_board, built["came_back"])
+    page = page_board.page
+    words = "Mine now.\n\n<img class=pwned src=x onerror=alert(1)> $(touch x) -F body\n"
+    page.locator("#sheet-edit").click()
+    page.locator("#sheet-prompt").fill(words)
+    page.locator("#sheet-start").click()
+    assert page_board.messages("postResult") == [{"id": item["id"], "text": words}]
+    assert queue(page_board)["planted"] == 0
+
+
+@pytest.mark.parametrize(
+    "words, note",
+    [
+        ("", "The comment is empty."),
+        (" \n\t ", "The comment is empty."),
+        ("x" * 60001, "The comment is longer than 60000 characters."),
+    ],
+    ids=["empty", "blank", "long"],
+)
+def test_a_comment_that_cannot_be_posted_is_not_sent(words, note, built, page_board):
+    draft(page_board, built["came_back"])
+    page = page_board.page
+    page.locator("#sheet-edit").click()
+    page.locator("#sheet-prompt").fill(words)
+    page.locator("#sheet-start").click()
+    seen = sheet_of(page_board)
+    assert (seen["note"], seen["start"], seen["readOnly"]) == (note, "on", False)
+    assert page_board.messages("postResult") == []
+
+
+def test_a_refused_post_can_be_tried_again(built, page_board):
+    item = draft(page_board, built["came_back"])
+    page = page_board.page
+    page.locator("#sheet-start").click()
+    why = "GitHub did not take the comment: HTTP 403"
+    answered(page_board, {"id": item["id"], "status": "error", "text": why})
+    seen = sheet_of(page_board)
+    assert (seen["note"], seen["start"], seen["edit"], seen["done"]) == (why, "on", "on", "on")
+    assert (seen["cancel"], seen["readOnly"], seen["label"]) == ("on", True, NOT_POSTED)
+    assert not queue(page_board)["rows"][0]["faded"]
+    page.locator("#sheet-start").click()
+    assert len(page_board.messages("postResult")) == 2
+    # Words that were being edited stay as they are, and can still be edited, after a refusal.
+    answered(page_board, {"id": item["id"], "status": "error", "text": why})
+    page.locator("#sheet-edit").click()
+    page.locator("#sheet-prompt").fill("Mine now.")
+    page.locator("#sheet-start").click()
+    answered(page_board, {"id": item["id"], "status": "error", "text": why})
+    seen = sheet_of(page_board)
+    assert (seen["prompt"], seen["readOnly"], seen["label"]) == ("Mine now.", False, EDITING)
+    assert (seen["start"], seen["edit"]) == ("on", None)
+
+
+@pytest.mark.parametrize(
+    "status, text, note",
+    [
+        ("unknown", "gh did not answer in 30 seconds.", "gh did not answer in 30 seconds."),
+        ("unknown", "", UNHEARD),
+        ("already", "This comment was posted on Jan 15, 08:02.", None),
+        ("gone", "This item has no result waiting any more, so nothing was posted.", None),
+        ("off", "Hand off is off, so nothing was posted.", None),
+        ("ok", "", UNHEARD),
+        (None, None, UNHEARD),
+        ("<img class=pwned>", "<img class=pwned src=x onerror=alert(1)>", None),
+    ],
+    ids=["unknown", "unheard", "already", "gone", "off", "odd", "none", "markup"],
+)
+def test_after_any_other_answer_the_comment_cannot_be_posted_again(
+    status, text, note, built, page_board
+):
+    item = draft(page_board, built["came_back"])
+    page_board.page.locator("#sheet-edit").click()
+    page_board.page.locator("#sheet-start").click()
+    answered(page_board, {"id": item["id"], "status": status, "text": text})
+    seen = sheet_of(page_board)
+    # It may be out already, or the item is not what it was: Post is gone, and so is Edit.
+    assert (seen["start"], seen["edit"], seen["readOnly"]) == (None, None, True)
+    assert seen["note"] == (text if note is None else note)
+    # The draft can still be copied, and the item closed by hand.
+    assert (seen["copy"], seen["done"], seen["cancel"]) == ("on", "on", "on")
+    assert (seen["planted"], seen["pwned"]) == (0, "undefined")
+    assert not queue(page_board)["rows"][0]["faded"]
+
+
+def test_an_answer_nobody_waits_for_changes_nothing(built, page_board):
+    state = built["came_back"]
+    item = draft(page_board, state)
+    posted = {"id": item["id"], "status": "posted", "text": "Posted on acme/site#5."}
+    # Not asked for.
+    answered(page_board, posted)
+    assert sheet_of(page_board)["start"] == "on" and sheet_of(page_board)["note"] == ""
+    page_board.page.locator("#sheet-start").click()
+    # For another item, or of no shape at all.
+    for odd in (dict(posted, id="f" * 16), None, "posted", 7, []):
+        answered(page_board, odd)
+    assert sheet_of(page_board)["note"] == "Posting."
+    answered(page_board, posted)
+    assert sheet_of(page_board)["note"] == "Posted on acme/site#5."
+    # With the sheet closed, an answer draws nothing.
+    page_board.page.locator("#sheet-cancel").click()
+    answered(page_board, posted)
+    assert not sheet_of(page_board)["open"]
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "",
+        None,
+        7,
+        [],
+        "site#5",
+        "acme/site",
+        "acme/site#",
+        "acme/site#5 ",
+        "acme/site#5\n",
+        "a/b#5x",
+    ]
+    + ["<img class=pwned>", "-/site#5", "acme/si te#5", "acme/site#1234567890"],
+    ids=repr,
+)
+def test_a_comment_is_only_posted_to_a_pull_request_python_named_in_full(to, built, page_board):
+    draft(page_board, built["came_back"], to=to)
+    seen = sheet_of(page_board)
+    assert (seen["start"], seen["edit"], seen["readOnly"]) == (None, None, True)
+    assert (seen["copy"], seen["done"], seen["label"]) == ("on", "on", NOT_POSTED)
+    forced(page_board, "sheet-start")
+    assert page_board.messages("postResult") == [] and seen["planted"] == 0
+
+
+def test_a_result_with_no_draft_has_nothing_to_post(built, page_board):
+    state = built["came_back"]
+    item = came(state, comment=False)
+    page_board.render(state)
+    see(page_board, item)
+    show(page_board, dict(left(item, comment=""), to=TO))
+    seen = sheet_of(page_board)
+    assert (seen["start"], seen["edit"], seen["prompt"], seen["doneSays"]) == (
+        None,
+        None,
+        None,
+        "Done",
+    )
+
+
+def test_a_comment_that_was_sent_before_says_so_and_is_not_offered_again(built, page_board):
+    before = "This comment was posted on Jan 15, 08:02."
+    draft(page_board, built["came_back"], to="", posted=before, cut=True)
+    seen = sheet_of(page_board)
+    assert (seen["note"], seen["start"], seen["edit"]) == (before, None, None)
+    assert (seen["copy"], seen["done"]) == ("on", "on")
+    # Only a sentence counts.
+    page_board.page.locator("#sheet-cancel").click()
+    draft(page_board, built["came_back"], posted=["x"])
+    assert sheet_of(page_board)["note"] == "" and sheet_of(page_board)["start"] == "on"
+
+
+def test_an_item_that_lost_its_result_while_the_sheet_was_open_is_not_posted_for(built, page_board):
+    state = built["came_back"]
+    item = draft(page_board, state)
+    plain = [dict(n, handedOff=None) if n["id"] == item["id"] else n for n in state["needsYou"]]
+    page_board.render(dict(state, needsYou=plain))
+    forced(page_board, "sheet-start")
+    forced(page_board, "sheet-edit")
+    assert page_board.messages("postResult") == []
+    assert sheet_of(page_board)["readOnly"] is True
+
+
+def test_the_keyboard_reaches_post_and_edit_in_their_order(built, page_board):
+    item = draft(page_board, built["came_back"])
+    page = page_board.page
+    stops = []
+    for _ in range(7):
+        stops.append(sheet_of(page_board)["focus"])
+        page.keyboard.press("Tab")
+    assert stops == [
+        "sheet-cancel",
+        "sheet-prompt",
+        "sheet-start",
+        "sheet-edit",
+        "sheet-copy",
+        "sheet-done",
+        "sheet-cancel",
+    ]
+    # Enter in the box is a new line once it can be edited, and never a post.
+    page.locator("#sheet-edit").click()
+    page.locator("#sheet-prompt").press("Enter")
+    assert page_board.messages("postResult") == []
+    page.locator("#sheet-start").press("Enter")
+    assert [m["id"] for m in page_board.messages("postResult")] == [item["id"]]
+
+
+def test_the_hand_off_sheet_still_starts_and_never_posts(built, page_board):
+    item = opened(page_board, built["handed_off"])
+    seen = sheet_of(page_board)
+    assert (seen["startSays"], seen["edit"]) == ("Start in Terminal", None)
+    page_board.page.locator("#sheet-start").click()
+    assert page_board.messages("postResult") == []
+    assert [m["id"] for m in page_board.messages("startHandOff")] == [item["id"]]

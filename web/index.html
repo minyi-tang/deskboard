@@ -392,6 +392,7 @@ button:disabled { opacity: .45; pointer-events: none; }
       <div class="sheet-note" id="sheet-note" role="status"></div>
       <div class="sheet-acts">
         <button type="button" class="go" id="sheet-start">Start in Terminal</button>
+        <button type="button" id="sheet-edit" hidden>Edit</button>
         <button type="button" id="sheet-copy">Copy prompt</button>
         <button type="button" id="sheet-done" hidden>Done</button>
         <button type="button" id="sheet-cancel">Cancel</button>
@@ -998,16 +999,24 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 // what it may change, and the prompt, which can be edited. Nothing has started then, and Cancel tells nobody anything.
 // Only "Start in Terminal" starts an agent: it sends the item's id and the prompt as it stands, and the shell checks the
 // id again. "See prompt" opens the same sheet, read-only, with the prompt a hand-off was started with. "See result" opens
-// it with what the agent left: its summary and, when it drafted one, a comment for the pull request. Nothing there is
-// posted. "Discard" (or "Done", when there is no draft) closes the item, by its id and mark. Everything in the sheet is
-// set as text, never as HTML: the title is GitHub's, and the prompt and the result can hold anything.
-const sheet = { id: '', mode: '', stage: '', from: null, agent: '', draft: false };
+// it with what the agent left: its summary and, when it drafted one, a comment for the pull request. Nothing is posted
+// by opening it. "Post to GitHub" is the one thing on the board that sends anything: it sends the item's id and the
+// comment as it stands in the box, which is read-only until "Edit" is pressed, and Python posts those words or nothing.
+// "Discard" (or "Done", when there is no draft) closes the item, by its id and mark, with nothing posted. Everything in
+// the sheet is set as text, never as HTML: the title is GitHub's, and the prompt and the result can hold anything.
+const sheet = { id: '', mode: '', stage: '', from: null, agent: '', draft: false, to: '', editing: false };
+// The stages in which the sheet waits for the shell with nothing to take back.
+const SHEET_BUSY = ['starting', 'posting'];
+// A pull request by its full name, as Python gives it for where a comment would go.
+const PULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#\d{1,9}$/;
 const SHEET_NOTES = {
   plan: 'Putting the prompt together.', sent: 'Reading the prompt.', starting: 'Opening the terminal.', empty: 'The prompt is empty.',
   long: 'The prompt is longer than 12000 characters.',
   copied: 'Copied.', uncopied: 'The prompt could not be copied. It is selected: press Command-C.', lost: 'The hand-off could not be read.',
   result: 'Reading the result.', cut: 'The result was longer than the board reads. What is here is cut short.',
   uncopiedDraft: 'The comment could not be copied. It is selected: press Command-C.',
+  posting: 'Posting.', posted: 'Posted.', noComment: 'The comment is empty.', longComment: 'The comment is longer than 60000 characters.',
+  unheard: 'The board did not hear back, so it is not known whether the comment was posted. Look at the pull request before you post it again.',
 };
 // The item of the open result sheet, while the board still shows it as one that came back with a result.
 const resultItem = () => (state && Array.isArray(state.needsYou) ? state.needsYou.find((n) => n && n.id === sheet.id && leftOf(n) && safeToken(n.mark)) : null) || null;
@@ -1031,30 +1040,43 @@ function drawSheet(found, note) {
     list.hidden = !facts.length;
     sheetPart('prompt').value = prompt === null ? '' : prompt;
     sheetPart('prompt').hidden = sheetPart('label').hidden = prompt === null;
-    sheetPart('label').textContent = sent ? 'What ' + (who || 'the agent') + ' was given' : left ? 'A comment it drafted for the pull request. Nothing has been posted.' : 'The prompt. Change anything you like: nothing has started.';
     if (left) sheet.draft = prompt !== null;
+    // Where the comment would go is Python's word, and only a pull request's full name is one.
+    if (left) sheet.to = sheet.draft && typeof found.to === 'string' && PULL_NAME.test(found.to) ? found.to : '';
   }
-  sheetPart('prompt').readOnly = sent || left || stage !== 'ready';
+  // A comment can be posted while there is a draft, a place for it, and the board still shows the item with its result.
+  const postable = left && sheet.draft && !!sheet.to && !!resultItem();
+  if (!sent && !left) sheetPart('label').textContent = 'The prompt. Change anything you like: nothing has started.';
+  else if (sent) sheetPart('label').textContent = 'What ' + (who || 'the agent') + ' was given';
+  else if (stage === 'posted') sheetPart('label').textContent = 'The comment, as it was posted on ' + sheet.to + '.';
+  else if (postable && sheet.editing) sheetPart('label').textContent = 'The comment, as it will be posted. Change anything you like: nothing has been posted.';
+  else sheetPart('label').textContent = 'A comment it drafted for the pull request. Nothing has been posted.';
+  // The draft is read-only until Edit is pressed, so a stray key cannot change what is posted.
+  sheetPart('prompt').readOnly = sent || !ready || (left && !(postable && sheet.editing));
   sheetNote(note);
   // Start is there while there is something that could be started, and works once there is a place to run it.
-  sheetPart('start').hidden = sent || left || stage === 'over';
-  sheetPart('start').disabled = !ready || !sheet.can;
+  // In a result it is Post, there while the comment could be posted.
+  sheetPart('start').hidden = sent || stage === 'over' || stage === 'posted' || (left && !(postable && (ready || stage === 'posting')));
+  sheetPart('start').disabled = !ready || (left ? !postable : !sheet.can);
+  sheetPart('start').textContent = left ? 'Post to GitHub' : 'Start in Terminal';
+  sheetPart('start').title = left && postable ? 'Post this comment on ' + sheet.to + ', as it stands' : '';
+  sheetPart('edit').hidden = !(postable && ready && !sheet.editing);
   sheetPart('copy').hidden = sheetPart('prompt').hidden;
-  sheetPart('copy').disabled = stage === 'loading' || stage === 'starting';
+  sheetPart('copy').disabled = stage === 'loading' || SHEET_BUSY.includes(stage);
   sheetPart('copy').textContent = left ? 'Copy comment' : 'Copy prompt';
   // Closing the item is offered once the result is read, and only while the board still shows the item with it.
   sheetPart('done').hidden = !(left && ready && resultItem());
   sheetPart('done').textContent = sheet.draft ? 'Discard' : 'Done';
   sheetPart('done').title = sheet.draft ? 'Close this item without posting the comment' : 'Close this item';
   sheetPart('cancel').textContent = sent || left || stage === 'over' ? 'Close' : 'Cancel';
-  // While the terminal is being opened there is nothing to take back: the answer says what happened.
-  sheetPart('cancel').disabled = stage === 'starting';
+  // While the terminal is being opened, or the comment posted, there is nothing to take back: the answer says what happened.
+  sheetPart('cancel').disabled = SHEET_BUSY.includes(stage);
 }
 function openSheet(id, mode, from) {
   const bridge = shell();
   if (!bridge || !safeToken(id) || !state) return;
   const item = (state.needsYou || []).concat(Array.isArray(state.inProgress) ? state.inProgress : []).find((n) => n && n.id === id);
-  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false, agent: '', draft: false });
+  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false, agent: '', draft: false, to: '', editing: false });
   sheetPart('item').textContent = item && typeof item.title === 'string' ? item.title : '';
   drawSheet({ facts: [], prompt: null }, SHEET_NOTES[mode]);
   document.getElementById('sheet').hidden = false;
@@ -1065,7 +1087,7 @@ function closeSheet() {
   if (document.getElementById('sheet').hidden) return;
   document.getElementById('sheet').hidden = true;
   const from = sheet.from;
-  Object.assign(sheet, { id: '', mode: '', stage: '', from: null, agent: '', draft: false });
+  Object.assign(sheet, { id: '', mode: '', stage: '', from: null, agent: '', draft: false, to: '', editing: false });
   sheetPart('prompt').value = '';
   // The board was drawn again while the sheet was open: the button that opened it may be a new element.
   const how = from && from.dataset ? ['hand', 'sent', 'result'].find((name) => from.dataset[name]) : null;
@@ -1073,14 +1095,16 @@ function closeSheet() {
   if (back) back.focus();
 }
 // Called by the Mac shell with {id, status, text, title, agent, facts} for the sheet the page asked for, and with it
-// `prompt` for a hand-off, or `comment` and `cut` for a result.
+// `prompt` for a hand-off, or for a result `comment`, `cut`, `to` (the pull request a comment would be posted on, or "")
+// and `posted` (what to say when this comment was sent before, or "").
 window.showHandoff = function (found) {
   if (!found || found.id !== sheet.id || sheet.stage !== 'loading') return;
   const text = typeof found.text === 'string' ? found.text : '', left = sheet.mode === 'result';
   const shown = sheet.mode === 'sent' ? found.status === 'sent' : left ? found.status === 'result' : found.status === 'ok' || found.status === 'nofolder';
   sheet.stage = shown ? 'ready' : 'over';
   sheet.can = found.status === 'ok';
-  drawSheet(shown ? found : { facts: [], prompt: null }, text || (shown ? (left && found.cut === true ? SHEET_NOTES.cut : '') : SHEET_NOTES.lost));
+  const before = left && typeof found.posted === 'string' ? found.posted : '';
+  drawSheet(shown ? found : { facts: [], prompt: null }, text || (shown ? before || (left && found.cut === true ? SHEET_NOTES.cut : '') : SHEET_NOTES.lost));
   if (shown && !left) { sheetPart('prompt').focus(); sheetPart('prompt').setSelectionRange(0, 0); }
   if (shown) sheetPart('prompt').scrollTop = 0;
 };
@@ -1103,6 +1127,42 @@ window.handoffStarted = function (found) {
   sheet.stage = found.status === 'ok' || found.status === 'gone' || found.status === 'off' ? 'over' : 'ready';
   drawSheet(null, text || SHEET_NOTES.lost);
 };
+// "Edit" in a result: the draft can be changed. What is posted is the box as it stands when Post is pressed.
+function editDraft() {
+  if (sheet.mode !== 'result' || sheet.stage !== 'ready' || !sheet.draft || !sheet.to || !resultItem()) return;
+  sheet.editing = true;
+  drawSheet(null, '');
+  sheetPart('prompt').focus();
+}
+// "Post to GitHub" in a result: the one message that sends anything. It carries the item's id and the comment as the box
+// holds it. Python finds the item again, takes the comment whole or not at all, and posts a result's comment once.
+function postResult() {
+  const bridge = shell(), words = sheetPart('prompt').value;
+  if (!bridge || sheet.mode !== 'result' || sheet.stage !== 'ready' || !sheet.draft || !sheet.to || !resultItem()) return;
+  if (!words.trim()) { drawSheet(null, SHEET_NOTES.noComment); return; }
+  // Python holds a comment to the same length and never cuts one; said here, the sheet stays as it is.
+  if (words.length > 60000) { drawSheet(null, SHEET_NOTES.longComment); return; }
+  sheet.stage = 'posting';
+  drawSheet(null, SHEET_NOTES.posting);
+  bridge.postMessage({ postResult: { id: sheet.id, text: words } });
+}
+// Called by the Mac shell with {id, status, text} once Python has answered for a post.
+window.resultPosted = function (found) {
+  if (!found || found.id !== sheet.id || sheet.stage !== 'posting') return;
+  const text = typeof found.text === 'string' ? found.text : '';
+  if (found.status === 'posted') {
+    // The sheet stays, with the words as they went out, and the item fades until the board is drawn without it.
+    sheet.stage = 'posted';
+    going.set(sheet.id, Date.now());
+    drawSheet(null, text || SHEET_NOTES.posted);
+    if (state) renderNeeds(state.needsYou || [], Date.now() / 1000);
+    return;
+  }
+  // Only a plain refusal leaves Post in reach. After anything else the comment may be out, or the item is not what it was.
+  sheet.stage = 'ready';
+  if (found.status !== 'error') { sheet.to = ''; sheet.editing = false; }
+  drawSheet(null, text || SHEET_NOTES.unheard);
+};
 function copyPrompt() {
   const box = sheetPart('prompt');
   box.focus(); box.select();
@@ -1123,14 +1183,15 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest ? e.target.closest('[data-hand], [data-sent], [data-result]') : null;
   if (t) openSheet(t.dataset.hand || t.dataset.sent || t.dataset.result, t.dataset.hand ? 'plan' : t.dataset.sent ? 'sent' : 'result', t);
 });
-sheetPart('start').addEventListener('click', startHandOff);
+sheetPart('start').addEventListener('click', () => (sheet.mode === 'result' ? postResult() : startHandOff()));
+sheetPart('edit').addEventListener('click', editDraft);
 sheetPart('copy').addEventListener('click', copyPrompt);
 sheetPart('done').addEventListener('click', closeResult);
 sheetPart('cancel').addEventListener('click', closeSheet);
 document.addEventListener('keydown', (e) => {
   const el = document.getElementById('sheet');
   if (el.hidden) return;
-  if (e.key === 'Escape' && sheet.stage !== 'starting') { closeSheet(); return; }
+  if (e.key === 'Escape' && !SHEET_BUSY.includes(sheet.stage)) { closeSheet(); return; }
   if (e.key !== 'Tab') return;
   // The board behind the sheet is out of reach of the keyboard too.
   const stops = [...el.querySelectorAll('textarea, button')].filter((b) => !b.hidden && !b.disabled);

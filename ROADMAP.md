@@ -19,7 +19,7 @@ Milestones 1 to 5 are mostly done as well; the struck-through items below are me
 - Slack and Microsoft Teams.
 - A signed, downloadable build, and a license.
 
-Milestone 6, Hand off, is under way: its first two items are merged, and the third is half done: the result comes back, and posting it is next.
+Milestone 6, Hand off, is done.
 
 ## Milestone 1: Never miss a waiting agent
 
@@ -74,9 +74,9 @@ The board works out what needs you afresh on every refresh and forgets what you 
 
 - ~~**Keep each item's state in a day file.** One line per item in a plain file for the day, kept in a local git folder: needs you, handed off, or done. An item you have acted on moves below Needs you, and comes back if it is still waiting.~~ Done. See "The journal" in [docs/architecture.md](docs/architecture.md); `[journal]` in `config.toml` switches it off.
 - ~~**Hand off an item to an agent.** A sheet on the board shows the agent, the folder and the prompt, which you can edit, before anything starts. The item then shows what its session is doing.~~ Done, for pull requests. The agent is Claude Code, or the Copilot CLI on a Mac that has only that: one setting for the Mac, not a choice per item. See "Handing an item off" in [docs/architecture.md](docs/architecture.md); `[handoff]` in `config.toml` sets the agent, the folder, the terminal and the permission mode.
-- **Bring the result back, and post it after you confirm.** The agent writes its result to a file, the item returns to Needs you with a draft, and nothing is posted until you have confirmed the exact text. GitHub first. The first half is done: the result comes back with its summary and its draft, and you can copy the draft or close the item. See step 6 of "Handing an item off" in [docs/architecture.md](docs/architecture.md). Posting from the board is what is left. When this lands, the first line under "Not planned" changes with it: the rule becomes that nothing leaves your Mac until you confirm it.
+- ~~**Bring the result back, and post it after you confirm.** The agent writes its result to a file, the item returns to Needs you with a draft, and nothing is posted until you have confirmed the exact text. GitHub first.~~ Done, for a comment on a pull request. The result comes back with its summary and its draft; "Post to GitHub" posts the draft as it stands, once, and you can edit it first, copy it, or close the item without posting. See steps 6 and 7 of "Handing an item off" in [docs/architecture.md](docs/architecture.md). Mail and chat are not part of it.
 
 ## Not planned
 
-- Acting on your behalf: sending mail, replying in chat, merging. The board's own agent is read-only, and a session you hand an item to is told to send nothing and is denied the usual commands that would.
+- Acting on your behalf without your say. Nothing leaves your Mac until you have confirmed the exact text, and today that is one thing: a comment on a pull request, which an agent drafted and you posted from the board. Sending mail, replying in chat and merging are not planned. The board's own agent is read-only, and a session you hand an item to is told to send nothing and is denied the usual commands that would.
 - A hosted service. Everything runs on your Mac.
