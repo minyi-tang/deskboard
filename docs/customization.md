@@ -196,10 +196,12 @@ draws GitHub, Today and Can wait across the top, Agents under them, and Needs yo
 
 `theme` picks the colours behind and around the panels. The panels and where they go are the same in all of them, and `accent` works with each.
 
+On `slate` and `ivory`, each running agent has a small tower of blocks that keeps building: steel blue on slate, red on ivory. An agent that has gone quiet stops building. With Reduce motion turned on in macOS, the towers stand still.
+
 `ivory` is a calmer board as well as a light one:
 
 - **The headline:** a small calm line takes its place, the same all day. The panels already say what needs you.
-- **Agents:** each agent shows its title and what it asks or says, without the line of tool, repo and step under it. Each running agent has a small tower of red blocks that keeps building. An agent that has gone quiet stops building. With Reduce motion turned on in macOS, the towers stand still.
+- **Agents:** each agent shows its title and what it asks or says, without the line of tool, repo and step under it.
 - **Type:** headings and titles are in Newsreader instead of Source Serif 4.
 - **Colour:** the main button is ink rather than the accent colour. Text in the accent colour is drawn darker than the accent itself, so it stays readable on the light background. If you leave `accent` at its default, ivory uses a deeper orange, `#C2603C`.
 
@@ -207,7 +209,7 @@ To switch, change `theme` and save. The board redraws in the new theme on its ne
 
 | Theme | Look |
 |---|---|
-| `slate` | The default: dark grey-blue glass |
+| `slate` | The default: dark grey-blue glass, every panel alike with no glow behind it, and blocks for running agents |
 | `graphite` | Neutral dark grey, with no blue in it |
 | `midnight` | Near-black blue, for more contrast in a bright room |
 | `ivory` | Light and calm: warm paper, off-white sheets, ink text and Claude's orange, a calm line for a headline, and blocks for running agents |

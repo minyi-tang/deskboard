@@ -560,36 +560,56 @@ def test_accent_text_is_mixed_toward_black_on_ivory_and_toward_white_on_the_dark
 AGENTS_LOOK = """
 () => {
   const shown = (el) => el.getClientRects().length > 0;
+  const line = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0]; };
+  const zoom = parseFloat(document.body.style.zoom) || 1;
   const agents = document.getElementById('agents');
+  const lane = agents.querySelector('.lane.running');
+  const label = [...lane.querySelectorAll('.lane-head > span')].find((s) => s.textContent.trim() && !s.classList.contains('n'));
+  const towers = [...lane.querySelectorAll('.px')].filter(shown);
+  const titles = [...lane.querySelectorAll('.card .serif, .row .name')].filter(shown);
+  const most = (list) => Math.round(Math.max(0, ...list) / zoom * 10) / 10;
   return {
     headline: document.getElementById('headline').textContent,
     where: [...agents.querySelectorAll('.where')].filter(shown).length,
-    running: [...agents.querySelectorAll('.lane.running .card, .lane.running .row')].filter(shown).length,
-    towers: [...agents.querySelectorAll('.lane.running .px')].filter(shown).length,
+    running: [...lane.querySelectorAll('.card, .row')].filter(shown).length,
+    towers: towers.length,
+    // How far a tower's middle is from the middle of its title's first line.
+    offCentre: most(towers.map((t) => {
+      const box = t.getBoundingClientRect(), first = line(t.parentElement.querySelector('.serif, .name'));
+      return Math.abs((box.top + box.bottom) / 2 - (first.top + first.bottom) / 2);
+    })),
+    // How far a running title starts from where the Running heading's text starts.
+    offEdge: most(titles.map((t) => Math.abs(line(t).left - line(label).left))),
+    glows: [...document.querySelectorAll('.glow')].filter(shown).length,
     tool: agents.textContent.includes('Claude'),
   };
 }"""
 
 
 @pytest.mark.parametrize("name", ["roomy", "busy"])
-def test_ivory_swaps_the_headline_and_agent_lines_and_switching_back_restores_them(
+def test_switching_the_theme_either_way_redraws_the_board_as_that_theme_draws_it(
     name, built, page_board
 ):
-    """Cards (roomy) and rows (busy): switching the theme either way redraws the board as that theme draws it."""
+    """Cards (roomy) and rows (busy). Slate and ivory draw no glows and build a tower beside each running agent,
+    centred on its title, with the title where the heading's text starts. Ivory also swaps the headline for a
+    calm line and drops the line of tool and repo. Graphite keeps its glows and draws no towers."""
     state = built[name]
     drawn = {}
-    for theme in ("slate", "ivory", "slate", "ivory"):
+    for theme in ("slate", "ivory", "graphite", "slate", "ivory", "graphite"):
         page_board.render(dict(state, board=dict(state["board"], theme=theme)))
         look = page_board.page.evaluate(AGENTS_LOOK)
         assert look["running"] > 0
         if theme == "ivory":
             assert look["headline"] and look["headline"] != state["headline"]
             assert look["where"] == 0 and not look["tool"]
-            assert look["towers"] == look["running"]
         else:
             assert look["headline"] == state["headline"]
             assert look["where"] > 0 and look["tool"]
-            assert look["towers"] == 0
+        if theme == "graphite":
+            assert look["towers"] == 0 and look["glows"] == 3
+        else:
+            assert look["towers"] == look["running"] and look["glows"] == 0
+            assert look["offCentre"] <= 1.5 and look["offEdge"] <= 1, (theme, look)
         # The same theme draws the same board each time, the calm line included.
         assert drawn.setdefault(theme, look) == look
 
