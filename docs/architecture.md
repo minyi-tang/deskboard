@@ -24,7 +24,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 |---|---|---|---|
 | Sources | `deskboard/sources/` | Reading one place each and returning plain dicts | Call a model, or know about other sources |
 | Board | `deskboard/board.py` | Ranking source results into the state object | Read files or the network itself |
-| Agent | `deskboard/agent/` | Everything that needs a model, through Pi or Claude Code | Write to the board without validation |
+| Agent | `deskboard/agent/` | Everything that needs a model, through the Copilot CLI, Claude Code or Pi | Write to the board without validation |
 | Recall | `deskboard/recall.py`, `deskboard/recall_index.py`, `deskboard/last_touched.py` | Searching past sessions, with no model | Change anything it reads |
 | Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
 | Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
@@ -207,7 +207,7 @@ These are requirements on every change, not suggestions.
 - **The shell runs one command for the page.** `brief --item <id>`, with an id it has checked to be sixteen hex digits. It passes the page only the `id`, `status` and `text` of the answer.
 - **A brief is untrusted too.** `agent/brief.py:clean` keeps printable text only, at most 10 lines and 1200 characters, and cleans a kept file again when it is read. The page caps the length again and sets it with `textContent`.
 - **Model output is untrusted.** `agent/triage.py:clean` keeps only known fields, caps every length and count, and drops any link that is not `https`. The board applies the link rule again in `board.triage_items`. The page escapes all text and only opens `https` links.
-- **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". With `agent.runner = "claude"`, Claude Code is started with no built-in tools and an `--allowedTools` list of exact names instead. Prompts also say "read only", but the allowlist is what enforces it.
+- **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". With `agent.runner = "claude"`, Claude Code is started with no built-in tools and an `--allowedTools` list of exact names instead. With `agent.runner = "copilot"`, the Copilot CLI is started with the shell, writes and the web denied, only the named MCP servers on, and no allow rule, so only tools a server marks read-only can run. Prompts also say "read only", but the allowlist is what enforces it.
 - **Read content is data.** Mail bodies, calendar text and session excerpts go to the model marked as data, and the prompts tell it not to follow instructions found there.
 - **Config is parsed, never executed.** A bad value becomes a warning and a default.
 - **No secrets in this repository or in the support folder.** Pi keeps its own credentials in `~/.pi/agent/`.

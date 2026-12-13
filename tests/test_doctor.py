@@ -25,6 +25,8 @@ class FakeTools:
             "claude --version": (0, "2.0.0 (Claude Code)"),
             "claude auth status": (0, '{"loggedIn": true, "email": "someone@example.com"}'),
             "claude mcp list": (0, CONNECTORS),
+            "copilot --version": (0, "GitHub Copilot CLI 1.0.0"),
+            "copilot mcp list --json": (0, copilot_servers("WorkIQ", "github-mcp-server")),
         }
         self.answers.update(answers or {})
         self.missing = set(missing)
@@ -46,6 +48,11 @@ def server(name, state="connected", tools=("search_threads", "list_events"), **e
     return report
 
 
+def copilot_servers(*names):
+    listed = {n: {"type": "http", "url": "https://x.example.com/?key=SECRET"} for n in names}
+    return json.dumps({"mcpServers": listed})
+
+
 def servers(*reports):
     return json.dumps({"servers": list(reports), "errors": []})
 
@@ -64,7 +71,7 @@ def settings_for(folders, **agent):
                 "claude_sessions": {"projects_dir": str(folders / "claude")},
                 "copilot_sessions": {"sessions_dir": str(folders / "copilot")},
             },
-            "agent": dict({"enabled": True}, **agent),
+            "agent": dict({"enabled": True, "runner": "pi"}, **agent),
         }
     )
     assert warnings == []
@@ -234,6 +241,43 @@ def test_a_server_name_that_is_not_plain_is_never_put_in_a_command(folders):
     assert "pi mcp add <server>" in detail and "rm" not in detail
 
 
+def test_the_copilot_runner_checks_the_binary_and_the_server_it_reads(folders):
+    tools = FakeTools()
+    results = check(settings_for(folders, runner="copilot"), tools)
+    assert results["Copilot"] == ("ok", "installed")
+    assert results["Copilot sign-in"][0] == "note"
+    assert results["MCP WorkIQ"] == ("ok", "added to Copilot")
+    assert "Pi" not in results and "Claude Code" not in results
+    assert "SECRET" not in json.dumps(results)
+    assert [c for c in tools.calls if not c.startswith(("copilot", "gh"))] == []
+
+
+def test_copilot_missing_not_starting_and_without_the_server(folders):
+    cfg = settings_for(folders, runner="copilot")
+    results = check(cfg, FakeTools(missing=["copilot"]))
+    assert results["Copilot"][0] == "fix" and "MCP WorkIQ" not in results
+    results = check(cfg, FakeTools({"copilot --version": (1, "")}))
+    assert results["Copilot"] == ("fix", "copilot is installed but does not start")
+    listing = copilot_servers("github-mcp-server")
+    results = check(cfg, FakeTools({"copilot mcp list --json": (0, listing)}))
+    assert results["MCP WorkIQ"][0] == "fix" and "Work IQ plugin" in results["MCP WorkIQ"][1]
+    for answer in ((0, "not json"), (1, ""), (None, "")):
+        results = check(cfg, FakeTools({"copilot mcp list --json": answer}))
+        assert results["MCP servers"][0] == "fix"
+
+
+def test_copilot_settings_that_are_not_plain_names_are_a_fix(folders):
+    cfg = settings_for(folders, runner="copilot", copilot_servers="Notes")
+    results = check(cfg, FakeTools())
+    assert results["MCP Notes"] == ("fix", "not in Copilot; run: copilot mcp add")
+    for bad in ({"copilot_servers": "a(b)"}, {"copilot_tools": "shell(rm)"}):
+        tools = FakeTools()
+        results = check(settings_for(folders, runner="copilot", **bad), tools)
+        assert results["Agent tools"][0] == "fix" and tools.calls == ["gh auth status"]
+    results = check(settings_for(folders, runner="copilot", copilot_servers=" "), FakeTools())
+    assert results["Agent tools"] == ("fix", "agent.copilot_servers is empty; name a server")
+
+
 def test_with_the_claude_runner_pi_is_not_checked(folders):
     tools = FakeTools()
     results = check(settings_for(folders, runner="claude"), tools)
@@ -356,7 +400,8 @@ def test_the_cli_runs_doctor(folders, support, monkeypatch, capsys):
     path.write_text(
         '[sources.claude_sessions]\nprojects_dir = "%s"\n'
         "[sources.copilot_sessions]\nenabled = false\n"
-        "[sources.github]\nenabled = false\n" % (folders / "claude")
+        "[sources.github]\nenabled = false\n"
+        '[agent]\nrunner = "pi"\n' % (folders / "claude")
     )
     tools = FakeTools(missing=["pi"])
     monkeypatch.setattr(doctor, "find_tool", tools.which)

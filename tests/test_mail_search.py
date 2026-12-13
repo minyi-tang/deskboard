@@ -164,7 +164,7 @@ def test_cli_recall_mail_reports_that_the_agent_is_off(tmp_path, support, capsys
 
 def test_cli_recall_mail_hands_the_words_to_the_mail_search(tmp_path, support, monkeypatch, capsys):
     path = tmp_path / "config.toml"
-    path.write_text("[agent]\nenabled = true\n[sources.github]\nenabled = false\n")
+    path.write_text('[agent]\nenabled = true\nrunner = "pi"\n[sources.github]\nenabled = false\n')
     seen = []
 
     def fake(agent_settings, system_prompt, message, cwd):

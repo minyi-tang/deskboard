@@ -20,6 +20,7 @@ import glob
 import json
 import os
 
+from deskboard import paths
 from deskboard.text import clip, first_sentence, https, parse_ts
 
 # Copilot writes compact JSON with "type" first, so a line's kind can be read
@@ -252,11 +253,21 @@ def classify(session_id, facts, workspace, now, settings):
     return session
 
 
+def own_run(workspace):
+    """Whether Deskboard's own agent made this session: it ran in the support folder."""
+    cwd = workspace.get("cwd")
+    if not cwd:
+        return False
+    return os.path.realpath(cwd) == os.path.realpath(paths.support_dir())
+
+
 def parse_session(folder, now, settings):
     facts = read_log(os.path.join(folder, "events.jsonl"))
     if facts is None:
         return None
     workspace = read_workspace(os.path.join(folder, "workspace.yaml"))
+    if own_run(workspace):
+        return None
     return classify(os.path.basename(folder), facts, workspace, now, settings)
 
 

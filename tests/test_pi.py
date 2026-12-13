@@ -78,3 +78,22 @@ def test_run_gives_up_after_the_timeout(tmp_path):
     binary = fake_pi(tmp_path, "sleep 5")
     with pytest.raises(pi.PiError, match="did not finish"):
         pi.run(settings(bin=binary, timeout_seconds=0.2), "/p/x.md", "go", str(tmp_path))
+
+
+def test_the_folder_a_linked_binary_really_lives_in_leads_the_path(tmp_path):
+    # npm installs a runner as a script that starts node; a link to it from another
+    # folder must still find the node beside the real file first.
+    package = tmp_path / "nvm" / "lib" / "copilot"
+    nvm = tmp_path / "nvm" / "bin"
+    brew = tmp_path / "brew" / "bin"
+    for folder in (package, nvm, brew):
+        folder.mkdir(parents=True)
+    (package / "loader.js").write_text("#!/usr/bin/env node\n")
+    os.symlink("../lib/copilot/loader.js", nvm / "copilot")
+    os.symlink(nvm / "copilot", brew / "copilot")
+    folders = pi.search_path(str(brew / "copilot"), "/usr/bin:/bin").split(os.pathsep)
+    # nvm's bin, where node is, comes before Homebrew and /usr/local/bin.
+    assert folders[:3] == [str(package), str(nvm), str(brew)]
+    assert folders[3:5] == ["/opt/homebrew/bin", "/usr/local/bin"]
+    assert folders[-2:] == ["/usr/bin", "/bin"]
+    assert pi.search_path("/x/pi", None).endswith("/usr/bin:/bin")

@@ -84,9 +84,9 @@ python3 -m deskboard brief "Dana's question about the Q3 budget"
 python3 -m deskboard recall --mail office lease
 ```
 
-It runs on Pi, or on Claude Code with your Claude account's Slack and Microsoft 365 connectors, with a tool allowlist, read-only, and nothing it returns reaches the board unvalidated. Setup is in [docs/agent.md](docs/agent.md).
+It runs on the GitHub Copilot CLI (Teams and Outlook through Microsoft's Work IQ), on Claude Code (Slack and Microsoft 365 through your Claude account's connectors) or on Pi, always read-only, and nothing it returns reaches the board unvalidated. To connect Teams, Slack or mail, follow [docs/connect.md](docs/connect.md); the rest is in [docs/agent.md](docs/agent.md).
 
-Setup has several parts: Python, the `gh` login, Pi, its provider login and its MCP servers. To check them all, and get the command that fixes each one that is missing:
+Setup has several parts: Python, the `gh` login, the runner, its sign-in and the servers it reads from. To check them all, and get the command that fixes each one that is missing:
 
 ```bash
 python3 -m deskboard doctor
@@ -96,7 +96,7 @@ python3 -m deskboard doctor
 
 Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.
 
-Built and unit-tested, but not yet run against real mail or chat: the triage, briefs and mail search, on Pi and on Claude Code.
+Built and unit-tested, but not yet run against real mail or chat: the triage, briefs and mail search, on any of the three runners.
 
 Not built yet: Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 
