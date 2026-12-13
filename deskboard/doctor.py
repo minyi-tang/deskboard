@@ -226,6 +226,64 @@ def check_mcp(binary, tools, runner):
     return [check_server(s, patterns, reports.get(s)) for s, patterns in needed.items()]
 
 
+def listed_servers(text):
+    """``{server name as tools spell it: connected?}`` from what ``claude mcp list`` prints.
+
+    A line reads ``claude.ai Slack: https://... - ✔ Connected``. Only the name and
+    whether the state says connected are kept; the address is never shown.
+    """
+    servers = {}
+    for line in text.splitlines():
+        match = re.match(r"^([^:]+): .* - ([^-]*)$", line.strip())
+        if match:
+            name = re.sub(r"[^A-Za-z0-9_-]", "_", match.group(1).strip())
+            servers[name] = "connected" in match.group(2).lower()
+    return servers
+
+
+def allowed_servers(agent):
+    """``{label: [server names]}`` for what the allowlist reads, in order."""
+    if not agent["claude_tools"].strip():
+        return {claude_code.LABELS[s]: list(n) for s, n in claude_code.SERVERS.items()}
+    wanted = {}
+    for name in claude_code.allowlist(agent):
+        server = name[len("mcp__") :].rsplit("__", 1)[0]
+        # A name from config.toml is shown only when it is plain.
+        label = server if SAFE_NAME.match(server) else "<server>"
+        wanted.setdefault(label, [])
+        if server not in wanted[label]:
+            wanted[label].append(server)
+    return wanted
+
+
+def check_connectors(binary, agent, runner):
+    """Which of the services the allowlist reads Claude Code can reach. No model."""
+    try:
+        wanted = allowed_servers(agent)
+    except claude_code.ClaudeError:
+        return []
+    # Claude Code connects to every server before it answers.
+    code, text = runner([binary, "mcp", "list"], timeout=60)
+    if code != 0:
+        return [result("Connectors", NOTE, "claude could not list them; run: claude mcp list")]
+    servers = listed_servers(text)
+    out, reachable = [], 0
+    where = "in Claude under Settings, Connectors"
+    for label, names in wanted.items():
+        name = "Connector " + label
+        states = [servers[n] for n in names if n in servers]
+        if any(states):
+            reachable += 1
+            out.append(result(name, OK, "connected"))
+        elif states:
+            out.append(result(name, NOTE, "added but not signed in; finish connecting it " + where))
+        else:
+            out.append(result(name, NOTE, "not on your Claude account; add it " + where))
+    if not reachable:
+        out.append(result("Connectors", FIX, "none is connected, so the agent can read nothing"))
+    return out
+
+
 def check_claude(settings, runner, which):
     """What a run with Claude Code needs: the binary, a sign-in, and exact tool names."""
     agent = settings["agent"]
@@ -253,14 +311,8 @@ def check_claude(settings, runner, which):
         out.append(result("Claude sign-in", FIX, "claude did not answer; run: claude auth status"))
     else:
         out.append(result("Claude sign-in", FIX, "not signed in; run: claude auth login"))
-    out.append(
-        result(
-            "Connectors",
-            NOTE,
-            "not checked here; connect Slack and Microsoft 365 to your Claude account, "
-            "and a triage names any it could not read",
-        )
-    )
+    if code == 0:
+        out.extend(check_connectors(binary, agent, runner))
     return out
 
 

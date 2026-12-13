@@ -120,7 +120,7 @@ If you already use Claude Code, it can run the agent in place of Pi. The reason 
    runner = "claude"
    ```
 
-4. Check and try it, as in steps 5 and 6 above. With this runner `doctor` checks `claude --version` and the exit code of `claude auth status`. It cannot see connectors, so that line is always a `note`; a triage lists under `missing` what it found no tool for.
+4. Check and try it, as in steps 5 and 6 above. With this runner `doctor` checks `claude --version`, the exit code of `claude auth status`, and, from `claude mcp list`, whether each service the allowlist reads is connected. A service that is missing or not signed in is a `note`; it is a `fix` only when none is connected.
 
 With `claude_tools` empty a run may call only the tools listed in `deskboard/agent/claude_code.py`: the search and read tools of Slack, Microsoft 365 and Google Calendar, each under the names Claude Code gives a connector (`mcp__claude_ai_Slack__slack_read_channel`) or a server you added yourself (`mcp__slack__slack_read_channel`). To allow others, such as Gmail's, list them:
 
@@ -231,4 +231,4 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 
 The Pi runner, the output cleaning, the brief (from the command line and from the board), the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.
 
-The Claude Code runner is covered by unit tests with a stand-in for `claude`, and Claude Code 2.1.322 was seen to accept the command line and to report a missing sign-in. No signed-in run has been made, so two things are unverified: that a headless run is offered the account's connectors, and that their tools carry the names in the built-in list.
+The Claude Code runner is covered by unit tests with a stand-in for `claude`, and Claude Code 2.1.322 was seen to accept the command line and to report a missing sign-in. A signed-in headless run was seen to be offered the account's connectors under `mcp__claude_ai_<Name>__<tool>`. No run has read Slack or Microsoft 365 yet, so the tool names in the built-in list are unverified.

@@ -50,6 +50,8 @@ SERVERS = {
     "microsoft365": ("claude_ai_Microsoft_365", "microsoft365"),
     "calendar": ("claude_ai_Google_Calendar", "calendar"),
 }
+# What to call each service where a person reads it.
+LABELS = {"slack": "Slack", "microsoft365": "Microsoft 365", "calendar": "Google Calendar"}
 NOT_SIGNED_IN = "claude is not signed in; run: claude auth login"
 
 
