@@ -291,15 +291,11 @@ def test_collect_honours_enabled_and_ignore_repos(projects, settings):
 
 def test_only_a_well_formed_session_id_can_be_opened(projects, settings):
     good = "0f8fad5b-d9cb-469f-a165-70867728950e"
-    assert cs.openable(good) == good
-    assert cs.openable(good.upper()) == good
-    for bad in ["notes", good + "x", good + "\n", good.replace("-", ""), "", None, 7]:
-        assert cs.openable(bad) is None
     lines = [user(NOW - 60, "go"), assistant(NOW - 30, "Done.", stop="end_turn")]
     sessions = settings["sources"]["claude_sessions"]
     named = cs.parse_session(write_log(projects, good, lines), NOW, sessions)
     other = cs.parse_session(write_log(projects, "notes; open -a x", lines), NOW, sessions)
-    assert (named["id"], named["session"]) == (good, good)
+    assert (named["id"], named["session"], named["app"]) == (good, good, "claude")
     assert (other["id"], other["session"]) == ("notes; open -a x", None)
 
 

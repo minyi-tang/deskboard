@@ -21,7 +21,7 @@ import json
 import os
 
 from deskboard import paths
-from deskboard.text import clip, first_sentence, https, parse_ts
+from deskboard.text import clip, first_sentence, https, openable, parse_ts
 
 # Copilot writes compact JSON with "type" first, so a line's kind can be read
 # from its first bytes. Everything else is skipped unparsed: logs are large.
@@ -211,9 +211,13 @@ def classify(session_id, facts, workspace, now, settings):
         "tool": "Copilot",
         "repo": repo_of(workspace, facts["context"]),
         "url": facts["url"],
-        # The shell opens a ``session`` id in the Claude app. A Copilot id has
-        # the same UUID shape, so it must never be offered as one.
-        "session": None,
+        # A Copilot id has the same UUID shape as a Claude one, so ``app`` is what
+        # keeps the shell from offering it to the Claude app: the GitHub Copilot
+        # app opens it, through ghapp://sessions/<id>. GitHub documents that link
+        # for local sessions only, not for an agent task in the cloud, so a
+        # session with a task page keeps that page as the one thing it opens.
+        "session": None if facts["url"] else openable(session_id),
+        "app": "copilot",
         "lastAt": last_ts,
         "startedAt": facts["turn_start"] or last_ts,
     }

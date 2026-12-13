@@ -42,6 +42,11 @@ def session_id(n):
     return "%08x-0000-4000-8000-%012x" % (n, n)
 
 
+# Copilot names its sessions the way Claude does, so the scenarios do too: the
+# page has only ``app`` to tell whose a session is. The offset keeps the ids apart.
+COPILOT_IDS = 0xC0000000
+
+
 def claude(lane, n, title, repo="app", text="Which database should I use?", pr=None, age=300):
     """A Claude session log that the source puts in ``lane``, last touched ``age`` seconds ago."""
     at = NOW - age - n
@@ -84,7 +89,7 @@ def copilot(lane, n, title, repo="site", text="Which port should it listen on?",
         tool, args = ("ask_user", {"question": text}) if lane == "waiting" else ("bash", {})
         call = event(at, "tool.execution_start", toolCallId="c1", toolName=tool, arguments=args)
         events.append(call)
-    return "copilot-%d" % n, events, "repository: me/%s\n" % repo
+    return session_id(COPILOT_IDS + n), events, "repository: me/%s\n" % repo
 
 
 def past(n, title, said, repo="app", days=3):

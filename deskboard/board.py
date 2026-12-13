@@ -15,7 +15,7 @@ from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import note as note_source
 from deskboard.sources import todo
 from deskboard.sources import triage as triage_source
-from deskboard.text import clip, count_word, https, minutes
+from deskboard.text import clip, count_word, https, minutes, opener
 
 WARNING_CHARS = 200
 FAILING_SEARCH = "https://github.com/pulls?q=is%3Apr+is%3Aopen+author%3A%40me+status%3Afailure"
@@ -51,7 +51,7 @@ def agent_items(agents, now):
         paused = minutes(now - s.get("since", now))
         # Answering happens in the session, so that is where Open goes; the pull
         # request link is only the fallback for a session the shell cannot open.
-        session = claude_sessions.openable(s.get("session"))
+        session, app = opener(s)
         items.append(
             {
                 "source": "agent",
@@ -61,6 +61,7 @@ def agent_items(agents, now):
                 "action": "Open" if session or s.get("url") else None,
                 "url": s.get("url"),
                 "session": session,
+                "app": app,
                 # The question the user set aside. The same words asked again later are
                 # a new question, so the time it was asked is part of the mark.
                 "mark": snooze.token(s.get("ask"), s.get("since")),
@@ -86,6 +87,7 @@ def notifications(agents, now, after_minutes):
         if not isinstance(since, (int, float)) or now - since < after_minutes * 60:
             continue
         wait = "%s\n%d" % (s.get("id"), int(since))
+        session, app = opener(s)
         due.append(
             {
                 "key": hashlib.sha256(wait.encode("utf-8", "replace")).hexdigest()[:32],
@@ -93,7 +95,8 @@ def notifications(agents, now, after_minutes):
                 % (s.get("tool") or "Claude", minutes(now - since)),
                 "body": clip(s.get("title"), 80),
                 # A click opens what the board's Open button opens, by the same two rules.
-                "session": claude_sessions.openable(s.get("session")),
+                "session": session,
+                "app": app,
                 "url": https(s.get("url")),
             }
         )
@@ -114,6 +117,7 @@ def triage_items(triage):
                     "action": entry.get("action") if url else None,
                     "url": url,
                     "session": None,
+                    "app": None,
                     "mark": UNMARKED,
                     "about": (clip(entry["title"], 90), None),
                 }
@@ -130,6 +134,7 @@ def github_item(title, detail, action, url, subject=None, mark=()):
         "action": action,
         "url": url,
         "session": None,
+        "app": None,
         "mark": snooze.token(*mark) if mark else UNMARKED,
         "about": (subject, None) if subject else None,
     }

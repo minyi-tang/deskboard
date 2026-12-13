@@ -44,32 +44,51 @@ def test_blocked_agents_come_first_then_triage_then_github():
     assert needs[0]["title"] == "Which database?"
     assert needs[0]["detail"] == "Claude in app (Set up storage) has been paused for 4 min."
     assert needs[0]["action"] is None
-    assert [n["session"] for n in needs] == [None, None, None]
+    assert [(n["session"], n["app"]) for n in needs] == [(None, None)] * 3
     assert needs[2]["title"] == "Review: Add cache"
 
 
 def test_a_waiting_session_opens_the_session_before_its_pull_request():
     pr = "https://github.com/me/app/pull/1"
-    both = dict(waiting(url=pr), session=SESSION)
+    both = dict(waiting(url=pr), session=SESSION, app="claude")
+    copilot = dict(waiting(), session=SESSION, app="copilot", tool="Copilot")
     link_only = waiting(url=pr)
     neither = waiting()
-    needs = board.build_needs_you(dict(EMPTY, waiting=[both, link_only, neither]), {}, None, NOW)
-    assert [(n["action"], n["url"], n["session"]) for n in needs] == [
-        ("Open", pr, SESSION),
-        ("Open", pr, None),
-        (None, None, None),
+    lanes = dict(EMPTY, waiting=[both, copilot, link_only, neither])
+    needs = board.build_needs_you(lanes, {}, None, NOW)
+    assert [(n["action"], n["url"], n["session"], n["app"]) for n in needs] == [
+        ("Open", pr, SESSION, "claude"),
+        ("Open", None, SESSION, "copilot"),
+        ("Open", pr, None, None),
+        (None, None, None, None),
     ]
 
 
 def test_a_session_id_of_the_wrong_shape_is_never_passed_on():
     for bad in ["../../etc", "x" * 36, SESSION + "&x=1", 'a"b', 7, ["x"]]:
-        blocked = dict(EMPTY, waiting=[dict(waiting(), session=bad)])
+        blocked = dict(EMPTY, waiting=[dict(waiting(), session=bad, app="claude")])
         needs = board.build_needs_you(blocked, {}, None, NOW)
         assert needs[0]["session"] is None and needs[0]["action"] is None
+        assert needs[0]["app"] is None
+
+
+def test_a_session_is_only_opened_in_an_app_the_shell_knows():
+    # The id alone does not say whose it is: both tools name sessions with UUIDs.
+    pr = "https://github.com/me/app/pull/1"
+    for bad in [None, "", "Claude", "claude ", "vscode", "claude://resume", 7, ["claude"]]:
+        blocked = dict(EMPTY, waiting=[dict(waiting(url=pr), session=SESSION, app=bad)])
+        (item,) = board.build_needs_you(blocked, {}, None, NOW)
+        assert (item["session"], item["app"]) == (None, None)
+        # It still has its pull request to fall back on.
+        assert (item["action"], item["url"]) == ("Open", pr)
+        (note,) = board.notifications(
+            dict(blocked, waiting=[dict(blocked["waiting"][0], since=NOW - 3600)]), NOW, 30
+        )
+        assert (note["session"], note["app"]) == (None, None)
 
 
 def test_every_needs_you_item_has_the_same_fields():
-    agents = dict(EMPTY, waiting=[dict(waiting(), session=SESSION)])
+    agents = dict(EMPTY, waiting=[dict(waiting(), session=SESSION, app="claude")])
     triage = {"needsYou": [{"title": "Reply to Dana"}]}
     gh = {"fetchedAt": NOW, "reviewRequested": [gh_pr("Add cache")]}
     needs = board.build_needs_you(agents, gh, triage, NOW)
@@ -83,6 +102,7 @@ def test_every_needs_you_item_has_the_same_fields():
             "action",
             "url",
             "session",
+            "app",
             "lastTouched",
             "id",
             "mark",
@@ -324,8 +344,10 @@ def test_build_state_runs_the_sources_end_to_end(projects, copilot, support, set
     assert state["headline"] == "One thing needs you. One is holding up an agent."
     assert state["needsYou"][0]["title"] == "Postgres or SQLite?"
     assert state["needsYou"][0]["action"] == "Open"
-    assert state["needsYou"][0]["session"] == SESSION
+    assert (state["needsYou"][0]["session"], state["needsYou"][0]["app"]) == (SESSION, "claude")
     assert state["agents"]["waiting"][0]["session"] == SESSION
+    assert [s["app"] for s in state["agents"]["waiting"]] == ["claude"]
+    assert [s["app"] for s in state["agents"]["done"]] == ["copilot"]
     assert state["agents"]["total"] == 2
     assert [s["tool"] for s in state["agents"]["waiting"]] == ["Claude"]
     assert [(s["tool"], s["repo"]) for s in state["agents"]["done"]] == [("Copilot", "site")]
@@ -399,7 +421,7 @@ def test_a_notification_says_who_and_how_long_and_nothing_the_agent_wrote():
     session = dict(waiting(ask=secret, repo="payroll", since=NOW - 3600), title="T" * 200)
     state = board.assemble(dict(EMPTY, waiting=[session]), {}, None, NOW, notifying())
     (note,) = state["notify"]
-    assert set(note) == {"key", "title", "body", "session", "url"}
+    assert set(note) == {"key", "title", "body", "session", "app", "url"}
     assert note["title"] == "Claude has waited 1 h for you"
     assert note["body"] == "T" * 79 + "…"
     assert "sk-live" not in str(note) and "payroll" not in str(note)
@@ -409,11 +431,18 @@ def test_clicking_a_notification_opens_only_what_the_board_would_open():
     pr = "https://github.com/me/app/pull/1"
     old = NOW - 3600
     sessions = [
-        dict(waiting(url=pr, since=old), session=SESSION),
-        dict(waiting(url="claude://resume?session=x", since=old), session="../../etc"),
+        dict(waiting(url=pr, since=old), session=SESSION, app="claude"),
+        dict(waiting(since=old), id="c", session=SESSION, app="copilot", tool="Copilot"),
+        dict(
+            waiting(url="claude://resume?session=x", since=old), session="../../etc", app="claude"
+        ),
     ]
     state = board.assemble(dict(EMPTY, waiting=sessions), {}, None, NOW, notifying())
-    assert [(n["session"], n["url"]) for n in state["notify"]] == [(SESSION, pr), (None, None)]
+    assert [(n["session"], n["app"], n["url"]) for n in state["notify"]] == [
+        (SESSION, "claude", pr),
+        (SESSION, "copilot", None),
+        (None, None, None),
+    ]
     # A wait with no usable start is never announced: there is nothing to measure it from.
     undated = dict(EMPTY, waiting=[dict(waiting(), since="yesterday"), {"id": "x"}])
     assert board.notifications(undated, NOW, 30) == []
@@ -435,7 +464,7 @@ def test_build_state_names_a_long_wait_from_a_real_log(projects, support, settin
     settings["board"]["notify"] = True
     (note,) = board.build_state(settings, now=NOW)["notify"]
     assert note["title"] == "Claude has waited 1 h for you"
-    assert note["session"] == SESSION
+    assert (note["session"], note["app"]) == (SESSION, "claude")
     assert "Postgres" not in str(note)
 
 
