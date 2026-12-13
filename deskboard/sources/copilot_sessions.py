@@ -57,6 +57,9 @@ PERMISSION_ASKS = {
 MID_TURN_SECONDS = 600
 # Sessions that run in the cloud log a link to their task page here.
 TASK_LINK = "https://github.com/"
+# What the Copilot app calls a session nobody has named. It says nothing about the
+# session, so it is not a title: the board shows what the session was asked instead.
+PLACEHOLDER_NAMES = ("new session",)
 
 
 def read_workspace(path):
@@ -102,6 +105,14 @@ def repo_of(workspace, context):
         if value and isinstance(value, str):
             return os.path.basename(value.rstrip("/")) or None
     return None
+
+
+def title_of(workspace, facts):
+    """What the board calls a session: its name, or else what the person first asked it."""
+    name = workspace.get("name") or ""
+    if name.strip().lower() in PLACEHOLDER_NAMES:
+        name = ""
+    return name or facts["first_prompt"] or "Untitled session"
 
 
 def read_log(path):
@@ -204,10 +215,9 @@ def classify(session_id, facts, workspace, now, settings):
     waiting_window = settings["waiting_window_hours"] * 3600
     last_ts = facts["last_ts"]
     age = now - last_ts
-    title = workspace.get("name") or facts["first_prompt"] or "Untitled session"
     session = {
         "id": session_id,
-        "title": clip(title, 64),
+        "title": clip(title_of(workspace, facts), 64),
         "tool": "Copilot",
         "repo": repo_of(workspace, facts["context"]),
         "url": facts["url"],

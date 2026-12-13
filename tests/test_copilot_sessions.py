@@ -275,6 +275,25 @@ def test_title_falls_back_to_the_first_prompt_the_person_typed(copilot, settings
     assert s["title"] == "Untitled session"
 
 
+def test_a_session_nobody_named_is_called_by_what_it_was_asked(copilot, settings):
+    # The Copilot app names every new session "New session" until someone renames it,
+    # and marks some of them as named by the user all the same.
+    events = [prompt(NOW - 880, "rename the module"), turn(NOW - 60)]
+    for name in ("New session", "new session", "'New session'", "  New Session  "):
+        for flag in ("false", "true"):
+            workspace = "cwd: /Users/me\nname: %s\nuser_named: %s\n" % (name, flag)
+            s = one(copilot, settings, events, workspace=workspace)
+            assert s["title"] == "rename the module", (name, flag)
+    # With nothing the person typed, it is untitled, not "New session".
+    workspace = "cwd: /Users/me\nname: New session\n"
+    s = one(copilot, settings, [turn(NOW - 60)], workspace=workspace)
+    assert s["title"] == "Untitled session"
+    # A name that only starts like the placeholder is a name.
+    workspace = "cwd: /Users/me\nname: New session store\n"
+    s = one(copilot, settings, events, workspace=workspace)
+    assert s["title"] == "New session store"
+
+
 def test_only_a_github_task_link_becomes_the_url(copilot, settings):
     link = "https://github.com/me/tool/tasks/1"
     events = [
