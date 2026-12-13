@@ -539,6 +539,19 @@ def test_a_theme_the_page_does_not_know_draws_the_default(built, page_board):
         assert page_board.page.evaluate(PLACED, PANEL_IDS)["theme"] == "slate"
 
 
+def test_accent_text_is_mixed_toward_black_on_ivory_and_toward_white_on_the_dark_themes(
+    built, page_board
+):
+    accent = "#4C8DFF"
+    for theme, toward in (("slate", "white"), ("graphite", "white"), ("ivory", "black")):
+        board = dict(built["roomy"]["board"], theme=theme, accent=accent)
+        page_board.render(dict(built["roomy"], board=board))
+        mixed = page_board.page.evaluate(
+            "document.documentElement.style.getPropertyValue('--accent-text')"
+        )
+        assert accent.lower() in mixed.lower() and toward in mixed, (theme, mixed)
+
+
 def test_an_old_state_is_still_drawn_days_later(built, page_board):
     before = page_board.look()
     later = datetime.datetime.fromtimestamp(NOW + 3 * 86400, datetime.timezone.utc)

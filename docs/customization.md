@@ -165,7 +165,7 @@ Each triage is a model run, so `triage_minutes` cannot go below 5. If you raise 
 | Setting | Default | Meaning |
 |---|---|---|
 | `panels` | all five | Which of `needs_you`, `agents`, `today`, `can_wait`, `github` to draw, and in what order; see [Panel order](#panel-order) |
-| `theme` | `slate` | The background and glass colours: `slate`, `graphite` or `midnight`; see [Themes](#themes) |
+| `theme` | `slate` | The background and panel colours: `slate`, `graphite`, `midnight` or `ivory`; see [Themes](#themes) |
 | `accent` | `#D97757` | The colour that means "waiting on you", as `#RRGGBB` |
 | `sans_font` | `""` | Path to a font file for labels, lists and numbers |
 | `serif_font` | `""` | Path to a font file for the headline and item titles |
@@ -192,13 +192,14 @@ draws GitHub, Today and Can wait across the top, Agents under them, and Needs yo
 
 #### Themes
 
-`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each.
+`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each. On `ivory`, text in the accent colour is drawn darker than the accent itself, so it stays readable on white.
 
 | Theme | Look |
 |---|---|
 | `slate` | The default: dark grey-blue glass |
 | `graphite` | Neutral dark grey, with no blue in it |
 | `midnight` | Near-black blue, for more contrast in a bright room |
+| `ivory` | Light: warm white with white panels and Claude's orange |
 
 ```toml
 [board]

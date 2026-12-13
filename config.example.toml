@@ -48,7 +48,7 @@ note_time = "18:00"          # write the end-of-day note at this local time; "" 
 [board]
 # Panels to show, in the order to place them. Remove a name to hide that panel.
 panels = ["needs_you", "agents", "today", "can_wait", "github"]
-theme = "slate"              # background and glass colours: slate, graphite or midnight
+theme = "slate"              # background and glass colours: slate, graphite, midnight or ivory (light)
 accent = "#D97757"           # the "waiting on you" colour
 # Your own font files (.ttf, .otf, .woff, .woff2). Empty: the built-in fonts.
 sans_font = ""               # labels, lists and numbers

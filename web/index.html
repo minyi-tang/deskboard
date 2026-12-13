@@ -24,6 +24,7 @@
   --soft: #C9D0DB;
   --off: #7F8A9A;
   --line: rgba(var(--edge),0.12);
+  --underline: rgba(244,243,238,0.4);
   --serif: 'Deskboard Serif', 'Anthropic Serif', 'Source Serif 4', Georgia, 'Songti SC', 'Times New Roman', serif;
   --sans: 'Deskboard Sans', 'Anthropic Sans', 'DM Sans', system-ui, 'PingFang SC', 'Segoe UI', Helvetica, Arial, sans-serif;
 }
@@ -38,6 +39,30 @@
   --glass: 190,208,240; --edge: 176,200,240; --shade: 0,2,8;
   --glow-1: #3D5C8E; --glow-2: #263F6B; --pop: rgba(20,27,40,0.92); --off: #6F7A8C;
 }
+/* "ivory" is the one light theme: Claude's warm white and orange, with white panels in place of glass.
+   It also needs the few rules below, because the glass, the buttons and the glows were drawn for a dark background. */
+:root[data-theme="ivory"] {
+  --bg: #FAF9F5; --text: #141413; --text-2: #3D3D3A; --text-3: #6B6A65; --text-4: #8A8984;
+  --accent-text: #B05030;
+  --glass: 20,20,19; --edge: 20,20,19; --shade: 60,45,25;
+  --pop: rgba(255,255,255,0.97); --soft: #4D4C48; --off: #C2BFB6; --line: rgba(20,20,19,0.09);
+  --underline: rgba(20,20,19,0.35);
+}
+:root[data-theme="ivory"] body { color-scheme: light; }
+:root[data-theme="ivory"] .glow { display: none; }
+:root[data-theme="ivory"] section { background: #FFFFFF; border-color: rgba(20,20,19,0.08); -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 1px 2px rgba(60,45,25,0.05), 0 8px 24px rgba(60,45,25,0.05); }
+:root[data-theme="ivory"] section.primary { border-color: rgba(20,20,19,0.10); box-shadow: 0 1px 2px rgba(60,45,25,0.06), 0 12px 32px rgba(60,45,25,0.08); }
+:root[data-theme="ivory"] section.quiet { background: transparent; border-color: rgba(20,20,19,0.10); box-shadow: none; }
+:root[data-theme="ivory"] button { background: #F0EEE6; }
+:root[data-theme="ivory"] button:hover { background: #E7E4DA; }
+/* White text on the deeper orange: the plain accent is too light behind white text. */
+:root[data-theme="ivory"] button.go { background: var(--accent-text); color: #FFFFFF; }
+:root[data-theme="ivory"] button.go:hover { background: color-mix(in srgb, var(--accent-text) 88%, black); }
+:root[data-theme="ivory"] button.ask, :root[data-theme="ivory"] .back button, :root[data-theme="ivory"] .aside button { background: none; }
+:root[data-theme="ivory"] .aside button:hover { background: #F0EEE6; }
+:root[data-theme="ivory"] .now, :root[data-theme="ivory"] .brief { background: #F5F3EC; }
+:root[data-theme="ivory"] .bar { background: #E6E2D8; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -206,7 +231,7 @@ button.ask:hover, button.ask[aria-expanded="true"] { background: none; color: va
 .row .where.alert { color: var(--text); }
 .row .time { font-size: 13px; color: var(--text-3); }
 [data-url], [data-session] { cursor: pointer; }
-[data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: rgba(244,243,238,0.4); text-underline-offset: 3px; }
+[data-url]:hover .name, [data-url]:hover .serif, [data-session]:hover .name, [data-session]:hover .serif { text-decoration: underline; text-decoration-color: var(--underline); text-underline-offset: 3px; }
 
 /* Today */
 .now { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 14px; background: rgba(var(--glass),0.13); border-radius: 14px; }
@@ -574,7 +599,7 @@ function renderGitHub(g) {
 // Which panels show and where, the theme and the accent colour come from the user's config (state.board).
 const PANEL_IDS = { needs_you: 'needs', agents: 'agents', today: 'today', can_wait: 'canwait', github: 'github' };
 const SMALL = ['today', 'can_wait', 'github'];
-const THEMES = ['slate', 'graphite', 'midnight'];
+const THEMES = ['slate', 'graphite', 'midnight', 'ivory'];
 // Move nodes only when the order changed, so an ordinary refresh leaves the page alone.
 function arrange(parent, nodes) { if (nodes.some((n, i) => parent.children[i] !== n)) parent.append(...nodes); }
 function layout(board) {
@@ -607,7 +632,8 @@ function layout(board) {
   const root = document.documentElement.style;
   if (board && /^#[0-9A-Fa-f]{6}$/.test(board.accent || '') && board.accent.toUpperCase() !== '#D97757') {
     root.setProperty('--accent', board.accent);
-    root.setProperty('--accent-text', 'color-mix(in srgb, ' + board.accent + ' 62%, white)');
+    // Text in the accent colour is mixed toward white on the dark themes and toward black on ivory, so it stays readable.
+    root.setProperty('--accent-text', 'color-mix(in srgb, ' + board.accent + (theme === 'ivory' ? ' 72%, black)' : ' 62%, white)'));
   } else {
     root.removeProperty('--accent');
     root.removeProperty('--accent-text');
