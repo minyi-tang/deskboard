@@ -65,3 +65,8 @@ window_days = 30             # how far back session search looks
 limit = 8                    # most sessions returned
 index = true                 # keep a search index of session text in the support folder
 last_touched = true          # say under a Needs you item which past session it last came up in
+
+[journal]
+enabled = true               # keep a line per Needs you item in journal/<day>.md, and let what you opened step down
+git = true                   # commit each change in that folder, so it has a history; nothing is ever pushed
+back_after_minutes = 30      # an item you opened returns to Needs you after this long if it is still waiting (1 to 1440)

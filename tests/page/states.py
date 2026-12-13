@@ -14,7 +14,7 @@ import json
 import os
 from unittest import mock
 
-from deskboard import board, config, snooze
+from deskboard import board, config, journal, snooze
 from deskboard.agent import note as agent_note
 from deskboard.agent import triage as agent_triage
 from deskboard.sources import github
@@ -132,6 +132,8 @@ def build(
     note=None,
     overrides=None,
     snoozed=(),
+    opened=0,
+    looked=0,
 ):
     """Run the real pipeline over made-up inputs, in the new folder ``root``.
 
@@ -140,7 +142,9 @@ def build(
     data. ``triage`` is the agent's raw answer, or None when it never ran.
     ``failed`` is why its last run failed. ``todos`` are the open lines of the
     user's todo.md. ``note`` is yesterday evening's facts and the agent's raw
-    wording for them, as ``(facts, wording)``.
+    wording for them, as ``(facts, wording)``. ``opened`` is how many items,
+    from the top of Needs you, the user has just used the button of, and
+    ``looked`` how many finished sessions they have just opened.
     """
     projects, sessions, support = (
         os.path.join(str(root), name) for name in ("projects", "copilot", "support")
@@ -194,6 +198,15 @@ def build(
     with mock.patch.object(github, "collect", collect):
         with mock.patch.dict(os.environ, {"DESKBOARD_HOME": support}):
             state = board.build_state(cfg, warnings, now=NOW)
+            # What the user did on that board, the way the shell reports it; then the next collect.
+            for item in state["needsYou"][:opened]:
+                journal.opened(support, item["id"], item["mark"], NOW, cfg["journal"]["git"])
+            for session in state["agents"]["done"][:looked]:
+                journal.looked(
+                    support, session["key"], session["title"], NOW, cfg["journal"]["git"]
+                )
+            if opened or looked:
+                state = board.build_state(cfg, warnings, now=NOW)
     # The shell hands the page JSON, so that is what the tests hand it too.
     return json.loads(json.dumps(state))
 
@@ -311,7 +324,7 @@ def roomy(root):
     )
 
 
-def busy(root):
+def busy(root, **did):
     """More of everything than fits, so lanes fall back to rows and lists are cut short."""
     return build(
         root,
@@ -337,6 +350,7 @@ def busy(root):
         # Yesterday's facts with no wording: the note the board writes while the agent fails.
         note=(FULL_NOTE[0], None),
         overrides=dict(AGENT_ON, themes=1, board={"accent": "orange"}),
+        **did,
     )
 
 
@@ -396,11 +410,15 @@ def copilot_only(root):
 
 
 def sources_off(root):
-    """Every source that can be switched off is, which takes two panels and the to-dos away."""
+    """Every source that can be switched off is, which takes two panels and the to-dos away.
+
+    The journal is off too, so the board is told nothing about what the user opens.
+    """
     names = ("github", "claude_sessions", "copilot_sessions", "todo")
     sources = {name: {"enabled": False} for name in names}
     triage = {"needsYou": FULL_TRIAGE["needsYou"][:1]}
-    return build(root, triage=triage, todos=["Must not be shown"], overrides={"sources": sources})
+    off = {"sources": sources, "journal": {"enabled": False}}
+    return build(root, triage=triage, todos=["Must not be shown"], overrides=off)
 
 
 def own_list(root):
@@ -452,7 +470,39 @@ def all_set_aside(root):
     return with_some_hidden(root, None)
 
 
-def hostile(root, per_lane):
+def in_progress(root, opened):
+    """A board after the user used the buttons of its first ``opened`` items."""
+    return build(
+        root,
+        claude=[
+            claude("waiting", 1, "Set up storage", pr=PR % ("app", 7)),
+            claude("done", 2, "Tidy the docs", text="The docs are tidy. Nothing is committed."),
+            claude("done", 3, "Bump the version", text="Version bumped.", pr=PR % ("app", 9)),
+        ],
+        gh=answer(review=[pull("Add a cache", "api", 3)]),
+        triage=FULL_TRIAGE,
+        overrides=AGENT_ON,
+        opened=opened,
+        looked=1,
+    )
+
+
+def some_in_progress(root):
+    """Two items are in progress, the blocked session among them, and one finished session was looked at."""
+    return in_progress(root, 2)
+
+
+def all_in_progress(root):
+    """Everything that needed the user is in progress."""
+    return in_progress(root, 99)
+
+
+def busy_in_progress(root):
+    """More than fits and six items in progress, so the rows under the queue have to give way."""
+    return busy(root, opened=6)
+
+
+def hostile(root, per_lane, **did):
     """Markup in every string a session, GitHub, the agent or the config file can supply."""
     lanes = ("waiting", "running", "done")
     numbered = [(lane, 10 * i + n) for i, lane in enumerate(lanes) for n in range(1, per_lane + 1)]
@@ -479,6 +529,7 @@ def hostile(root, per_lane):
             "agent": {"enabled": True},
             "board": {"accent": HOSTILE, "panels": config.PANELS + [HOSTILE]},
         },
+        **did,
     )
 
 
@@ -488,8 +539,8 @@ def hostile_cards(root):
 
 
 def hostile_rows(root):
-    """Hostile strings with enough sessions per lane to be drawn as rows."""
-    return hostile(root, 3)
+    """Hostile strings with enough sessions per lane to be drawn as rows, and some of them in progress."""
+    return hostile(root, 3, opened=3)
 
 
 SCENARIOS = {
@@ -507,6 +558,9 @@ SCENARIOS = {
         touched,
         some_set_aside,
         all_set_aside,
+        some_in_progress,
+        all_in_progress,
+        busy_in_progress,
         hostile_cards,
         hostile_rows,
     )

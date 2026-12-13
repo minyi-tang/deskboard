@@ -56,6 +56,9 @@ def cases(state):
     seen.add(("note", "none" if note is None else "worded by the " + note["wording"]))
     hidden = state["setAside"]
     seen.add(("set_aside", "none" if not hidden else "some" if state["needsYou"] else "all"))
+    moving = state["inProgress"]
+    how = "off" if moving is None else "none" if not moving else "some"
+    seen.add(("in_progress", "all" if moving and not state["needsYou"] else how))
     return seen
 
 
@@ -76,6 +79,7 @@ def test_the_scenarios_cover_every_panel_and_every_empty_state(built):
     wanted |= {("warnings", "none"), ("warnings", "few")}
     wanted |= {("note", how) for how in ("none", "worded by the agent", "worded by the board")}
     wanted |= {("set_aside", how) for how in ("none", "some", "all")}
+    wanted |= {("in_progress", how) for how in ("off", "none", "some", "all")}
     seen = set().union(*(cases(state) for state in built.values()))
     # needs_you, today and can_wait have no source to switch off, so only the config hides them.
     cfg, _ = config.from_dict({"board": {"panels": ["agents", "github"]}})
@@ -122,6 +126,22 @@ def test_hostile_strings_survive_the_pipeline_to_reach_the_page(built):
     note = state["note"]
     assert note["summary"] == note["tomorrow"][0] == note["open"][0]["text"] == states.HOSTILE
     assert [item.get("url") for item in note["done"]] == [states.HOSTILE_LINK, None]
+
+
+def test_what_is_in_progress_is_out_of_the_queue_and_out_of_the_headline(built):
+    some, everything = built["some_in_progress"], built["all_in_progress"]
+    assert (len(some["needsYou"]), len(some["inProgress"])) == (3, 2)
+    # The blocked session is one of the two, so nothing left in the queue is blocking.
+    assert some["inProgress"][0]["blocking"] and not any(n["blocking"] for n in some["needsYou"])
+    assert all(n["since"] == NOW for n in some["inProgress"])
+    assert some["headline"] == "Three things need you."
+    assert some["agents"]["waiting"], "the session itself is still in the Agents panel"
+    # Two sessions finished; the one the user opened has left Ready to review.
+    assert [s["title"] for s in some["agents"]["done"]] == ["Bump the version"]
+    assert (everything["needsYou"], len(everything["inProgress"])) == ([], 5)
+    assert everything["headline"] == "Nothing needs you right now."
+    assert built["sources_off"]["inProgress"] is None
+    assert built["roomy"]["inProgress"] == []
 
 
 def test_the_touched_scenario_names_past_sessions_and_only_where_one_matches(built):
