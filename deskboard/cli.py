@@ -19,11 +19,13 @@
     snooze <hour|tomorrow|dismiss> <id> <mark>   set one Needs you item aside
     snooze clear       bring everything set aside back
     journal opened <id> <mark>   say you used a Needs you item's button; it steps down
+    journal closed <id> <mark>   say you read what an agent left for an item; it is done
     journal looked <key>         say you opened a finished session; it leaves Ready to review
     journal show       print today's journal file
     launch --item <id> --print   print the prompt and the command a hand-off would run; starts nothing
     launch --item <id> --start   start that hand-off, with the prompt read from standard input
     launch --item <id> --sent    print what a hand-off was started with
+    launch --item <id> --result  print what the agent of a hand-off left: its summary and its draft
 
 The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
 ``note`` when a collect says one is due. ``launch --start`` is the only command
@@ -106,7 +108,7 @@ def parser():
     z.add_argument("mark", nargs="?", default="")
     # What the board runs when an item's own button, or a finished session, is clicked.
     j = sub.add_parser("journal", help="say what you did with an item, or print today's file")
-    j.add_argument("action", choices=("opened", "looked", "show"))
+    j.add_argument("action", choices=("opened", "closed", "looked", "show"))
     j.add_argument("id", nargs="?", default="")
     j.add_argument("mark", nargs="?", default="")
     # What the board's "Hand off" runs. Only --start starts anything.
@@ -141,6 +143,13 @@ def parser():
         const="sent",
         help="print the prompt the item's hand-off was started with, as JSON",
     )
+    how.add_argument(
+        "--result",
+        dest="how",
+        action="store_const",
+        const="result",
+        help="print what the agent of the item's hand-off left for the board, as JSON",
+    )
     la.set_defaults(how="print")
     return p
 
@@ -156,6 +165,10 @@ def run_launch(item_id, how, settings, warnings):
         found = handoff.sent(item_id)
         json.dump(found, sys.stdout)
         return 0 if found["status"] == "sent" else 1
+    if how == "result":
+        found = handoff.left(item_id)
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "result" else 1
     if how == "start":
         # The prompt as the user left it. It arrives here and never on a command line.
         raw = sys.stdin.buffer.read(handoff.PROMPT_CHARS * 4 + 1)
@@ -199,6 +212,8 @@ def run_journal(action, item_id, mark, settings, warnings, now):
             return 0
         if action == "opened":
             found = journal.opened(support, item_id, mark, now, git)
+        elif action == "closed":
+            found = journal.closed(support, item_id, mark, now, git)
         else:
             if not snooze.is_token(item_id):
                 raise ValueError("not a session of the board")

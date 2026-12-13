@@ -398,6 +398,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let key = body["looked"] as? String { looked(key) }
         if let id = body["handOff"] as? String { showHandOff(id, "--json") }
         if let id = body["sentPrompt"] as? String { showHandOff(id, "--sent") }
+        if let id = body["seeResult"] as? String { showHandOff(id, "--result") }
+        if let item = body["closeResult"] as? [String: Any] { closeResult(item) }
         if let start = body["startHandOff"] as? [String: Any] { startHandOff(start) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
@@ -513,12 +515,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         change(["journal", "looked", key])
     }
 
-    // "Hand off" or "See prompt" on an item. The page sends only the item's id, checked here as a token.
-    // `python3 -m deskboard launch --item <id> --json` puts together what the sheet shows (who would
-    // run, where, and the prompt) and starts nothing; `--sent` reads back what a hand-off was started
-    // with. The page is always answered, and only with the fields the sheet draws, each of its type.
+    // "Discard" or "Done" in the result sheet: the user read what an agent left for an item and closes
+    // it, with nothing posted. The page names the item by the id and mark the state gave it, and
+    // nothing else reaches the command line. `python3 -m deskboard journal closed` checks both again
+    // and closes only a line that says a result was left.
+    private func closeResult(_ item: [String: Any]) {
+        guard let id = item["id"] as? String, let mark = item["mark"] as? String,
+              isToken(id), isToken(mark) else { return }
+        change(["journal", "closed", id, mark])
+    }
+
+    // "Hand off", "See prompt" or "See result" on an item. The page sends only the item's id, checked
+    // here as a token. `python3 -m deskboard launch --item <id> --json` puts together what the sheet
+    // shows (who would run, where, and the prompt) and starts nothing; `--sent` reads back what a
+    // hand-off was started with, and `--result` what its agent left: a summary among the facts, and
+    // the comment it drafted. The page is always answered, and only with the fields the sheet draws,
+    // each of its type. The result is an agent's words: the page sets them as text.
     private func showHandOff(_ id: String, _ how: String) {
-        guard isToken(id), ["--json", "--sent"].contains(how) else { return }
+        guard isToken(id), ["--json", "--sent", "--result"].contains(how) else { return }
         launch(["--item", id, how], input: nil) { [weak self] found in
             var answer: [String: Any] = ["id": id, "status": "error", "text": ""]
             if found?["id"] as? String == id, let status = found?["status"] as? String {
@@ -526,6 +540,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 answer["text"] = found?["text"] as? String ?? ""
                 if let title = found?["title"] as? String { answer["title"] = title }
                 if let prompt = found?["prompt"] as? String { answer["prompt"] = prompt }
+                if let comment = found?["comment"] as? String { answer["comment"] = comment }
+                if let cut = found?["cut"] as? Bool { answer["cut"] = cut }
                 // Which agent the hand-off starts, as one of two fixed words: the sheet names it.
                 if let agent = found?["agent"] as? String, ["claude", "copilot"].contains(agent) {
                     answer["agent"] = agent

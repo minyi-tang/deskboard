@@ -153,7 +153,8 @@ def build(
     ``looked`` how many finished sessions they have just opened. ``handed`` are
     the items the user has just handed to Claude Code, each as ``(title, n,
     closed)``: the end of the item's title, the number of the session it was
-    started as, and whether its terminal has been closed since.
+    started as, and whether its terminal has been closed since. A fourth part
+    is the result file the agent has left since, as text.
     """
     projects, sessions, support = (
         os.path.join(str(root), name) for name in ("projects", "copilot", "support")
@@ -228,7 +229,7 @@ def build(
                 journal.looked(
                     support, session["key"], session["title"], NOW, cfg["journal"]["git"]
                 )
-            for title, n, closed in handed:
+            for title, n, closed, *left in handed:
                 item = next(i for i in state["needsYou"] if i["title"].endswith(title))
                 listed = state["needsYou"]
                 plan = handoff.plan(item["id"], cfg, lambda: listed, NOW)
@@ -246,6 +247,12 @@ def build(
                     ended = session_id(n) + handoff.ENDED
                     with open(os.path.join(handoff.folder_of(support), ended), "w"):
                         pass
+                if left:
+                    # Where the prompt told the agent to write it, dated as the hand-off is.
+                    result = handoff.result_path(support, item["id"])
+                    with open(result, "w", encoding="utf-8") as f:
+                        f.write(left[0])
+                    os.utime(result, (NOW, NOW))
             if opened or looked or handed:
                 state = board.build_state(cfg, warnings, now=NOW)
     # The shell hands the page JSON, so that is what the tests hand it too.
@@ -577,6 +584,48 @@ def handed_off(root):
     )
 
 
+REVIEW_RESULT = (
+    "## Summary\n\n"
+    "The change moves the docs build to the new theme and drops two pages.\n"
+    "Risky: the redirects for the dropped pages are missing.\n"
+    "Left for you: decide whether the old links must keep working.\n\n"
+    "## Comment\n\n"
+    "Thanks for this. Two things before I approve:\n\n"
+    "- The two pages that go away have no redirects. Do the old links need to keep working?\n"
+    "- `theme.toml` still names the old palette.\n"
+)
+FIX_RESULT = (
+    "## Summary\n\n"
+    "The check failed on a stale fixture. I rebuilt it and the tests pass here.\n"
+    "Left for you: push the branch deskboard-00000052.\n"
+)
+
+
+def came_back(root):
+    """Two pull requests came back from Claude Code with a result: a review with a comment it
+    drafted, and a fix with a summary only. A third is still with its agent."""
+    return build(
+        root,
+        claude=[
+            claude("done", 51, "Review of the docs", "site", "The review is written."),
+            claude("done", 52, "Why the price cache fails", "api", "The fixture is rebuilt."),
+            claude("running", 53, "Changes to the login", "app", "Read the review"),
+        ],
+        gh=answer(
+            mine=[
+                pull("Add a price cache", "api", 3, checks="FAILURE"),
+                pull("Speed up login", "app", 4, review="CHANGES_REQUESTED"),
+            ],
+            review=[pull("Tidy the docs", "site", 5), pull("Bump the parser", "api", 8)],
+        ),
+        handed=[
+            ("Tidy the docs", 51, False, REVIEW_RESULT),
+            ("Add a price cache", 52, False, FIX_RESULT),
+            ("Speed up login", 53, False),
+        ],
+    )
+
+
 def hostile(root, per_lane, **did):
     """Markup in every string a session, GitHub, the agent or the config file can supply."""
     lanes = ("waiting", "running", "done")
@@ -637,6 +686,7 @@ SCENARIOS = {
         all_in_progress,
         busy_in_progress,
         handed_off,
+        came_back,
         hostile_cards,
         hostile_rows,
     )

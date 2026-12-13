@@ -323,7 +323,7 @@ The folder is its own git repository, so `git log` there shows what changed and 
 | `terminal` | `"Terminal"` | The app the session opens in, by name. It must be one that runs a `.command` file opened with it, as Terminal and iTerm do; only Terminal has been tried |
 | `bin` | `""` | The path to `claude`, or to `copilot` when that is the agent, when it is not on the usual paths |
 
-"Hand off" shows on a pull request that waits on your review, has changes requested or has failing checks. It opens a sheet that says which agent would run, in which folder and what it may change, with the prompt it would be given. Change the prompt as you like; nothing has started. "Start in Terminal" opens the agent in your terminal with that prompt, in the repository's checkout. The item moves to "In progress" and says what its session is doing; "Open session" opens it, and "See prompt" shows what it was told. When the session finishes, or you close its terminal, the item comes back to Needs you.
+"Hand off" shows on a pull request that waits on your review, has changes requested or has failing checks. It opens a sheet that says which agent would run, in which folder and what it may change, with the prompt it would be given. Change the prompt as you like; nothing has started. "Start in Terminal" opens the agent in your terminal with that prompt, in the repository's checkout. The item moves to "In progress" and says what its session is doing; "Open session" opens it, and "See prompt" shows what it was told. The prompt also asks the agent to write its result to one file: a summary and, when it has something to say on the pull request, a comment it drafted. With that file the item comes back as "Review what Claude Code did on website#12", and "See result" shows the summary and the draft. Nothing is posted: copy the draft if you want it, then "Discard" (or "Done", when there is no draft) closes the item until GitHub lists it differently. When the session finishes, or you close its terminal, the item comes back to Needs you.
 
 The agent is one setting for the whole Mac. On a machine with Claude Code, leave it; on one that has only GitHub Copilot, set `agent = "copilot"`. The sheet, the prompt and the way an item comes back are the same. When the agent that is set is not installed, the sheet says so: a hand-off never falls back to the other one.
 
@@ -340,7 +340,7 @@ A hand-off needs the journal (`[journal] enabled`), because a handed-off item ha
 python3 -m deskboard launch --item <id> --print
 ```
 
-The `id` of each item is in `python3 -m deskboard collect`, under `needsYou`. Prompts are kept in `handoffs/` in the support folder for 30 days, readable by you only. `enabled = false` removes the button and leaves everything else as it is.
+The `id` of each item is in `python3 -m deskboard collect`, under `needsYou`. Prompts are kept in `handoffs/` in the support folder for 30 days, readable by you only. Results are in `journal/results/<id>/result.md`, the one folder outside the checkout the session is let into. `enabled = false` removes the button and leaves everything else as it is.
 
 ## What is not configurable yet
 

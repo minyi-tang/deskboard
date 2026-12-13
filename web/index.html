@@ -286,7 +286,7 @@ button:disabled { opacity: .45; pointer-events: none; }
 .sheet-facts { flex: 0 1 auto; min-height: 42px; overflow-y: auto; margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; font-size: 13px; line-height: 18px; }
 .sheet-facts[hidden], .sheet label[hidden], .sheet textarea[hidden], .sheet button[hidden] { display: none; }
 .sheet-facts dt { color: var(--text-3); }
-.sheet-facts dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.sheet-facts dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
 .sheet label { margin-bottom: -6px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 .sheet textarea { flex: 1 1 300px; min-height: 96px; resize: none; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(var(--edge),0.2);
   background: rgba(var(--shade),0.34); color: var(--text); font: 13px/19px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -393,6 +393,7 @@ button:disabled { opacity: .45; pointer-events: none; }
       <div class="sheet-acts">
         <button type="button" class="go" id="sheet-start">Start in Terminal</button>
         <button type="button" id="sheet-copy">Copy prompt</button>
+        <button type="button" id="sheet-done" hidden>Done</button>
         <button type="button" id="sheet-cancel">Cancel</button>
       </div>
     </div>
@@ -533,11 +534,30 @@ const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || ta
 // Hand off: give a Needs you item to an agent. The button opens the sheet (see "The hand-off sheet" below) and starts
 // nothing. state.needsYou[].canHandOff says an item can be handed off; handedOff says what became of its hand-off.
 const HAND_KINDS = ['review', 'changes', 'checks'];
-const HAND_STATES = ['starting', 'running', 'waiting', 'started', 'finished', 'ended'];
+const HAND_STATES = ['starting', 'running', 'waiting', 'started', 'finished', 'ended', 'result'];
 const handButton = (n) => (journalOn() && safeToken(n.id) && HAND_KINDS.includes(n.canHandOff) ? '<button class="ask" data-hand="' + n.id + '">Hand off</button>' : '');
 // The two text actions of an item: "What is this?" and "Hand off".
 const says = (n) => askButton(n) + handButton(n);
 const handedOf = (n) => (n.handedOff && typeof n.handedOff === 'object' && HAND_STATES.includes(n.handedOff.state) ? n.handedOff : null);
+// What an agent left for an item that came back (handedOff.result): its summary as one line, whether it drafted a comment,
+// and the pull request by its short name. Each is checked here. The words of the result stay in Python until "See result" asks.
+const REF = /^[A-Za-z0-9._-]{1,100}#\d{1,9}$/;
+function leftOf(n) {
+  const h = handedOf(n), r = h && h.state === 'result' && h.result && typeof h.result === 'object' && !Array.isArray(h.result) ? h.result : null;
+  return r ? { summary: typeof r.summary === 'string' ? r.summary.trim() : '', comment: r.comment === true, ref: typeof r.ref === 'string' && REF.test(r.ref) ? r.ref : '' } : null;
+}
+// Such an item is a smaller ask than it was: to read what the agent did. Its title says so, and its detail is the summary.
+const reviewTitle = (n, left) => 'Review what ' + (agentName(handedOf(n).app) || 'the agent') + ' did' + (left.ref ? ' on ' + left.ref : '');
+const reviewDetail = (left) => left.summary || (left.comment ? 'It left no summary, and a comment it drafted.' : 'It left no summary.');
+// A plain button: the accent is kept for what is holding up an agent.
+const resultButton = (n) => (shell() && safeToken(n.id) ? '<button data-result="' + n.id + '">See result</button>' : '');
+// The buttons of an item. One with a result leads with "See result". Its own button stays in the featured card only, and
+// tells the journal nothing: opening the pull request does not answer what the agent left.
+function actsOf(n, featured) {
+  const t = target(n.url, n.session, n.app), left = leftOf(n), see = left ? resultButton(n) : '';
+  const own = t && (!see || featured) ? '<button' + (featured && n.blocking ? ' class="go"' : '') + t + (left ? '' : actAttr(n)) + '>' + esc(n.action || 'Open') + '</button>' : '';
+  return see + own + says(n);
+}
 // What the session of a hand-off is doing and for how long, the part that matters first: a narrow panel cuts the end.
 // `what` is the session's own line about it; it is escaped like a title.
 // The agent is named after the app that opens its session. Where the board no longer knows which one it was, the line names none.
@@ -551,14 +571,20 @@ function handedWords(h, now) {
   if (h.state === 'waiting') return who + ', waiting on you' + time + what;
   if (h.state === 'finished') return who + ' finished' + ago + what;
   if (h.state === 'ended') return who + ' stopped' + ago + ', before it finished';
+  if (h.state === 'result') return who + ' left a result' + ago;
   return agentName(h.app) ? who + ', handed off' + ago : 'Handed off' + ago;
 }
 // "Open session" and "See prompt" for a hand-off. The session is opened by its id and its app; the prompt is asked for by the item's id.
 const handLinks = (n, h) => (shell() ? (safeSession(h.session) && safeApp(h.app) ? '<button class="ask"' + target('', h.session, h.app) + '>Open session</button>' : '')
   + (safeToken(n.id) ? '<button class="ask" data-sent="' + n.id + '">See prompt</button>' : '') : '');
 // Under an item that came back from an agent: that it did, and the way to what the agent said.
-const handedLine = (n, now) => { const h = handedOf(n); return h && (h.state === 'finished' || h.state === 'ended')
-  ? '<div class="handed"><span class="said one-line" title="' + esc(handedWords(h, now)) + '">' + esc(handedWords(h, now)) + '</span>' + handLinks(n, h) + '</div>' : ''; };
+// With a result the title is about the result, so this line is where the item's own title went.
+function handedLine(n, now) {
+  const h = handedOf(n);
+  if (!h || !['finished', 'ended', 'result'].includes(h.state)) return '';
+  const words = leftOf(n) ? handedWords(h, now) + ', for: ' + String(n.title == null ? '' : n.title) : handedWords(h, now);
+  return '<div class="handed"><span class="said one-line" title="' + esc(words) + '">' + esc(words) + '</span>' + handLinks(n, h) + '</div>';
+}
 const MOVING_ROWS = 4;
 // The rows under the queue for what the user already acted on, or '' when there is nothing.
 function movingBlock(list, now) {
@@ -594,21 +620,21 @@ function renderNeeds(items, now) {
     fitMoving();
     return;
   }
-  const first = items[0];
+  const first = items[0], left = leftOf(first), acts = actsOf(first, true);
   const name = SOURCE_NAMES[first.source] || 'Other';
   // The lines hold session titles: they are set with textContent below, never as HTML.
   const lines = [];
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured' + (isGoing(first) ? ' going' : '') + '"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
-    + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + handedLine(first, now) + '</div>'
-    + (target(first.url, first.session, first.app) || says(first) ? '<div class="acts">' + (target(first.url, first.session, first.app) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session, first.app) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + says(first) + '</div>' : '')
+    + '<div class="title">' + esc(left ? reviewTitle(first, left) : first.title) + '</div><div class="detail">' + esc(left ? reviewDetail(left) : first.detail) + '</div>' + touched(first) + handedLine(first, now) + '</div>'
+    + (acts ? '<div class="acts">' + acts + '</div>' : '')
     + briefBox(first) + asideBar(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
-    const last = touched(n), back = handedLine(n, now);
+    const last = touched(n), back = handedLine(n, now), came = leftOf(n);
     html += '<div class="need' + (isGoing(n) ? ' going' : '') + '"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
-      + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last || back ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + back + '</div>'
-      + '<div class="acts">' + (target(n.url, n.session, n.app) ? '<button' + target(n.url, n.session, n.app) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + says(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
+      + '<div><div class="serif two-lines">' + esc(came ? reviewTitle(n, came) : n.title) + '</div><div class="detail ' + (last || back ? 'one-line' : 'two-lines') + '">' + esc(came ? reviewDetail(came) : n.detail) + '</div>' + last + back + '</div>'
+      + '<div class="acts">' + actsOf(n, false) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
   }
   html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>' + movingBlock(moving, now);
   el.innerHTML = html;
@@ -971,23 +997,31 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 // The hand-off sheet. "Hand off" opens it with what Python put together for that item: which agent would run and where,
 // what it may change, and the prompt, which can be edited. Nothing has started then, and Cancel tells nobody anything.
 // Only "Start in Terminal" starts an agent: it sends the item's id and the prompt as it stands, and the shell checks the
-// id again. "See prompt" opens the same sheet, read-only, with the prompt a hand-off was started with. Everything in
-// the sheet is set as text, never as HTML: the title is GitHub's, and the prompt can hold anything.
-const sheet = { id: '', mode: '', stage: '', from: null, agent: '' };
+// id again. "See prompt" opens the same sheet, read-only, with the prompt a hand-off was started with. "See result" opens
+// it with what the agent left: its summary and, when it drafted one, a comment for the pull request. Nothing there is
+// posted. "Discard" (or "Done", when there is no draft) closes the item, by its id and mark. Everything in the sheet is
+// set as text, never as HTML: the title is GitHub's, and the prompt and the result can hold anything.
+const sheet = { id: '', mode: '', stage: '', from: null, agent: '', draft: false };
 const SHEET_NOTES = {
   plan: 'Putting the prompt together.', sent: 'Reading the prompt.', starting: 'Opening the terminal.', empty: 'The prompt is empty.',
   long: 'The prompt is longer than 12000 characters.',
   copied: 'Copied.', uncopied: 'The prompt could not be copied. It is selected: press Command-C.', lost: 'The hand-off could not be read.',
+  result: 'Reading the result.', cut: 'The result was longer than the board reads. What is here is cut short.',
+  uncopiedDraft: 'The comment could not be copied. It is selected: press Command-C.',
 };
+// The item of the open result sheet, while the board still shows it as one that came back with a result.
+const resultItem = () => (state && Array.isArray(state.needsYou) ? state.needsYou.find((n) => n && n.id === sheet.id && leftOf(n) && safeToken(n.mark)) : null) || null;
 const sheetPart = (name) => document.getElementById('sheet-' + name);
 // The one line under the prompt. A long one is cut at three lines, and is whole under the pointer.
 const sheetNote = (text) => { sheetPart('note').textContent = text || ''; sheetPart('note').title = text || ''; };
 function drawSheet(found, note) {
-  const sent = sheet.mode === 'sent', stage = sheet.stage, ready = stage === 'ready', prompt = found && typeof found.prompt === 'string' ? found.prompt : null;
+  const sent = sheet.mode === 'sent', left = sheet.mode === 'result', stage = sheet.stage, ready = stage === 'ready';
+  // The box holds the prompt, or the comment the agent drafted. A result with no draft has no box.
+  const words = found ? (left ? found.comment : found.prompt) : null, prompt = typeof words === 'string' && (!left || words) ? words : null;
   // Which agent it is comes with the answer: until then, and when there is none to name, the sheet names none.
   if (found && agentName(found.agent)) sheet.agent = found.agent;
   const who = agentName(sheet.agent);
-  sheetPart('title').textContent = sent ? 'The prompt, as it was sent' : 'Hand off' + (who ? ' to ' + who : '');
+  sheetPart('title').textContent = sent ? 'The prompt, as it was sent' : left ? 'What ' + (who || 'the agent') + ' did' : 'Hand off' + (who ? ' to ' + who : '');
   if (found && typeof found.title === 'string') sheetPart('item').textContent = found.title;
   if (found) {
     const facts = Array.isArray(found.facts) ? found.facts.filter((f) => Array.isArray(f) && f.length === 2 && f.every((x) => typeof x === 'string')).slice(0, 8) : [];
@@ -997,16 +1031,22 @@ function drawSheet(found, note) {
     list.hidden = !facts.length;
     sheetPart('prompt').value = prompt === null ? '' : prompt;
     sheetPart('prompt').hidden = sheetPart('label').hidden = prompt === null;
-    sheetPart('label').textContent = sent ? 'What ' + (who || 'the agent') + ' was given' : 'The prompt. Change anything you like: nothing has started.';
+    sheetPart('label').textContent = sent ? 'What ' + (who || 'the agent') + ' was given' : left ? 'A comment it drafted for the pull request. Nothing has been posted.' : 'The prompt. Change anything you like: nothing has started.';
+    if (left) sheet.draft = prompt !== null;
   }
-  sheetPart('prompt').readOnly = sent || stage !== 'ready';
+  sheetPart('prompt').readOnly = sent || left || stage !== 'ready';
   sheetNote(note);
   // Start is there while there is something that could be started, and works once there is a place to run it.
-  sheetPart('start').hidden = sent || stage === 'over';
+  sheetPart('start').hidden = sent || left || stage === 'over';
   sheetPart('start').disabled = !ready || !sheet.can;
   sheetPart('copy').hidden = sheetPart('prompt').hidden;
   sheetPart('copy').disabled = stage === 'loading' || stage === 'starting';
-  sheetPart('cancel').textContent = sent || stage === 'over' ? 'Close' : 'Cancel';
+  sheetPart('copy').textContent = left ? 'Copy comment' : 'Copy prompt';
+  // Closing the item is offered once the result is read, and only while the board still shows the item with it.
+  sheetPart('done').hidden = !(left && ready && resultItem());
+  sheetPart('done').textContent = sheet.draft ? 'Discard' : 'Done';
+  sheetPart('done').title = sheet.draft ? 'Close this item without posting the comment' : 'Close this item';
+  sheetPart('cancel').textContent = sent || left || stage === 'over' ? 'Close' : 'Cancel';
   // While the terminal is being opened there is nothing to take back: the answer says what happened.
   sheetPart('cancel').disabled = stage === 'starting';
 }
@@ -1014,32 +1054,35 @@ function openSheet(id, mode, from) {
   const bridge = shell();
   if (!bridge || !safeToken(id) || !state) return;
   const item = (state.needsYou || []).concat(Array.isArray(state.inProgress) ? state.inProgress : []).find((n) => n && n.id === id);
-  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false, agent: '' });
+  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false, agent: '', draft: false });
   sheetPart('item').textContent = item && typeof item.title === 'string' ? item.title : '';
   drawSheet({ facts: [], prompt: null }, SHEET_NOTES[mode]);
   document.getElementById('sheet').hidden = false;
   sheetPart('cancel').focus();
-  bridge.postMessage(mode === 'sent' ? { sentPrompt: id } : { handOff: id });
+  bridge.postMessage(mode === 'sent' ? { sentPrompt: id } : mode === 'result' ? { seeResult: id } : { handOff: id });
 }
 function closeSheet() {
   if (document.getElementById('sheet').hidden) return;
   document.getElementById('sheet').hidden = true;
   const from = sheet.from;
-  Object.assign(sheet, { id: '', mode: '', stage: '', from: null, agent: '' });
+  Object.assign(sheet, { id: '', mode: '', stage: '', from: null, agent: '', draft: false });
   sheetPart('prompt').value = '';
   // The board was drawn again while the sheet was open: the button that opened it may be a new element.
-  const back = from && from.dataset ? document.querySelector(from.dataset.hand ? '[data-hand="' + safeToken(from.dataset.hand) + '"]' : '[data-sent="' + safeToken(from.dataset.sent) + '"]') : null;
+  const how = from && from.dataset ? ['hand', 'sent', 'result'].find((name) => from.dataset[name]) : null;
+  const back = how ? document.querySelector('[data-' + how + '="' + safeToken(from.dataset[how]) + '"]') : null;
   if (back) back.focus();
 }
-// Called by the Mac shell with {id, status, text, title, agent, facts, prompt} for the sheet the page asked for.
+// Called by the Mac shell with {id, status, text, title, agent, facts} for the sheet the page asked for, and with it
+// `prompt` for a hand-off, or `comment` and `cut` for a result.
 window.showHandoff = function (found) {
   if (!found || found.id !== sheet.id || sheet.stage !== 'loading') return;
-  const text = typeof found.text === 'string' ? found.text : '';
-  const shown = sheet.mode === 'sent' ? found.status === 'sent' : found.status === 'ok' || found.status === 'nofolder';
+  const text = typeof found.text === 'string' ? found.text : '', left = sheet.mode === 'result';
+  const shown = sheet.mode === 'sent' ? found.status === 'sent' : left ? found.status === 'result' : found.status === 'ok' || found.status === 'nofolder';
   sheet.stage = shown ? 'ready' : 'over';
   sheet.can = found.status === 'ok';
-  drawSheet(shown ? found : { facts: [], prompt: null }, text || (shown ? '' : SHEET_NOTES.lost));
-  if (shown) { sheetPart('prompt').focus(); sheetPart('prompt').setSelectionRange(0, 0); sheetPart('prompt').scrollTop = 0; }
+  drawSheet(shown ? found : { facts: [], prompt: null }, text || (shown ? (left && found.cut === true ? SHEET_NOTES.cut : '') : SHEET_NOTES.lost));
+  if (shown && !left) { sheetPart('prompt').focus(); sheetPart('prompt').setSelectionRange(0, 0); }
+  if (shown) sheetPart('prompt').scrollTop = 0;
 };
 function startHandOff() {
   const bridge = shell(), prompt = sheetPart('prompt').value;
@@ -1065,11 +1108,24 @@ function copyPrompt() {
   box.focus(); box.select();
   let done = false;
   try { done = document.execCommand('copy'); } catch (e) { done = false; }
-  sheetNote(done ? SHEET_NOTES.copied : SHEET_NOTES.uncopied);
+  sheetNote(done ? SHEET_NOTES.copied : sheet.mode === 'result' ? SHEET_NOTES.uncopiedDraft : SHEET_NOTES.uncopied);
 }
-document.addEventListener('click', (e) => { const t = e.target.closest ? e.target.closest('[data-hand], [data-sent]') : null; if (t) openSheet(t.dataset.hand || t.dataset.sent, t.dataset.hand ? 'plan' : 'sent', t); });
+// "Discard" or "Done" in the result sheet: the item is closed, and nothing is posted. The page names the item by the id and
+// mark the state gave it. The shell checks both again, and the journal closes only a line that says a result was left.
+function closeResult() {
+  const bridge = shell(), n = resultItem();
+  if (!bridge || sheet.mode !== 'result' || sheet.stage !== 'ready') return;
+  if (n) { bridge.postMessage({ closeResult: { id: n.id, mark: n.mark } }); going.set(n.id, Date.now()); }
+  closeSheet();
+  if (state) renderNeeds(state.needsYou || [], Date.now() / 1000);
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest ? e.target.closest('[data-hand], [data-sent], [data-result]') : null;
+  if (t) openSheet(t.dataset.hand || t.dataset.sent || t.dataset.result, t.dataset.hand ? 'plan' : t.dataset.sent ? 'sent' : 'result', t);
+});
 sheetPart('start').addEventListener('click', startHandOff);
 sheetPart('copy').addEventListener('click', copyPrompt);
+sheetPart('done').addEventListener('click', closeResult);
 sheetPart('cancel').addEventListener('click', closeSheet);
 document.addEventListener('keydown', (e) => {
   const el = document.getElementById('sheet');

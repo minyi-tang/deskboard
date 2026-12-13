@@ -43,8 +43,9 @@ SHEET = """() => {
     prompt: shown(part('prompt')) ? part('prompt').value : null,
     readOnly: part('prompt').readOnly,
     start: state(part('start')), copy: state(part('copy')), cancel: state(part('cancel')),
+    done: state(part('done')), doneSays: text(part('done')), copySays: text(part('copy')),
     cancelSays: text(part('cancel')),
-    focus: at ? at.id || at.dataset.hand || at.dataset.sent || at.tagName : null,
+    focus: at ? at.id || at.dataset.hand || at.dataset.sent || at.dataset.result || at.tagName : null,
     planted: [...document.querySelectorAll('.pwned')].length, pwned: typeof window.__pwned,
   };
 }"""
@@ -888,13 +889,11 @@ def test_the_prompt_that_was_sent_says_who_was_given_it(agent, label, built, pag
 def test_the_copilot_sheet_fits_the_window_with_all_it_says(size, built, open_board):
     # What Copilot can and cannot refuse takes more words than Claude Code's line does.
     page_board, state, failed = open_board(size), as_copilot(built["handed_off"]), []
-    item, copilot = offered(state), handoff.AGENTS["copilot"]
-    facts = [
-        ["Agent", "GitHub Copilot, in Terminal"],
-        ["Folder", "~/code/api, in a new git worktree, so your own checkout is not touched"],
-        ["May change", "Files in that folder. %s %s" % (copilot["modes"][""], copilot["guard"])],
-        ["Reports back", "In its session. The item moves to In progress."],
-    ]
+    item = offered(state)
+    # The facts as Python words them today, so the picture is of the sheet a user gets.
+    settings, _ = config.from_dict({"handoff": {"agent": "copilot"}})
+    facts = handoff.facts_of(settings, "/Users/me/code/api")
+    assert [label for label, _ in facts] == ["Agent", "Folder", "May change", "Reports back"]
     for theme in config.THEMES:
         page_board.render(dict(state, board=dict(state["board"], theme=theme)))
         hand(page_board, item)
@@ -985,3 +984,396 @@ def test_a_sheet_that_is_out_of_place_fails_the_check(built, page_board):
     assert any("leaves the window" in line for line in faults(page.evaluate(PLACED)))
     page.add_style_tag(content=".sheet-box { max-height: 100%; overflow: hidden; }")
     assert any("holds more than it shows" in line for line in faults(page.evaluate(PLACED)))
+
+
+# What the agent left: the item that came back with a result, and the result's sheet.
+
+QUEUE = """() => {
+  const text = (el) => (el ? el.textContent.replace(/\\s+/g, ' ').trim() : '');
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const panel = document.getElementById('needs');
+  return {
+    panel: box(panel),
+    rows: [...panel.querySelectorAll('.featured, .need')].map((row) => ({
+      shown: shown(row), box: box(row), faded: row.classList.contains('going'),
+      title: text(row.querySelector('.title, .serif')), detail: text(row.querySelector('.detail')),
+      buttons: [...row.querySelectorAll('.acts button')].map((b) => [
+        text(b), b.dataset.result || b.dataset.url || b.dataset.brief || b.dataset.hand || '', b.dataset.item || '',
+      ]),
+      see: [...row.querySelectorAll('[data-result]')].map((b) => (shown(b) ? box(b) : null)),
+      said: text(row.querySelector('.handed .said')),
+      links: [...row.querySelectorAll('.handed button')].map(text),
+    })),
+    all: document.querySelectorAll('[data-result]').length,
+    anchors: document.querySelectorAll('#sheet a, #sheet [data-url], #sheet [href]').length,
+    planted: [...document.querySelectorAll('.pwned')].length, pwned: typeof window.__pwned,
+  };
+}"""
+CUT = "The result was longer than the board reads. What is here is cut short."
+NOT_POSTED = "A comment it drafted for the pull request. Nothing has been posted."
+SUMMARY = "The docs build moves to the new theme.\nLeft for you: the redirects."
+DRAFT = "Thanks for this.\n\n- The two pages that go away have no redirects.\n"
+
+
+def came(state, comment=True):
+    """An item of the came_back scenario that an agent left a result for."""
+    return next(
+        n
+        for n in state["needsYou"]
+        if n["handedOff"] and n["handedOff"]["result"]["comment"] is comment
+    )
+
+
+def left(item, **changed):
+    """What ``launch --item <id> --result`` answers for ``item``, as the shell passes it on."""
+    found = {
+        "id": item["id"],
+        "status": "result",
+        "text": "",
+        "title": item["title"],
+        "agent": "claude",
+        "facts": [["Agent", "Claude Code"], ["Written", "Jan 15, 08:01"], ["Summary", SUMMARY]],
+        "comment": DRAFT,
+        "cut": False,
+    }
+    return dict(found, **changed)
+
+
+def see(page_board, item):
+    page_board.page.locator('#needs [data-result="%s"]' % item["id"]).click()
+
+
+def read(page_board, state, comment=True, **changed):
+    """The result sheet for an item, with what the agent left in it."""
+    item = came(state, comment)
+    page_board.render(state)
+    see(page_board, item)
+    show(page_board, left(item, **dict({} if comment else {"comment": ""}, **changed)))
+    return item
+
+
+def queue(page_board):
+    return page_board.page.evaluate(QUEUE)
+
+
+def test_an_item_with_a_result_asks_to_review_what_the_agent_did(built, page_board):
+    state = built["came_back"]
+    review, fix, plain = state["needsYou"]
+    assert [n["handedOff"] and n["handedOff"]["state"] for n in state["needsYou"]] == [
+        "result",
+        "result",
+        None,
+    ]
+    page_board.render(state)
+    first, second, third = queue(page_board)["rows"]
+    # The title is the smaller ask, and the detail is what the agent said it did.
+    assert first["title"] == "Review what Claude Code did on site#5"
+    assert first["detail"] == review["handedOff"]["result"]["summary"]
+    assert second["title"] == "Review what Claude Code did on api#3"
+    assert second["detail"].startswith("The check failed on a stale fixture.")
+    # The item's own title is on the line under it, with when the result came.
+    assert first["said"] == "Claude Code left a result 1 min ago, for: Review: Tidy the docs"
+    assert second["said"].endswith(", for: Checks are failing: Add a price cache")
+    assert first["links"] == second["links"] == ["Open session", "See prompt"]
+    # "See result" leads. The item's own button stays in the first card, and names no item:
+    # opening the pull request does not answer what the agent left.
+    assert first["buttons"] == [
+        ["See result", review["id"], ""],
+        ["Review", review["url"], ""],
+        ["What is this?", review["id"], ""],
+        ["Hand off", review["id"], ""],
+    ]
+    assert second["buttons"] == [
+        ["See result", fix["id"], ""],
+        ["What is this?", fix["id"], ""],
+        ["Hand off", fix["id"], ""],
+    ]
+    # An item nobody handed off is drawn as it always was.
+    assert (third["title"], third["said"]) == (plain["title"], "")
+    assert third["buttons"][0] == ["Review", plain["url"], plain["id"]]
+    assert queue(page_board)["all"] == 2
+
+    page_board.page.locator('#needs .featured .acts [data-url="%s"]' % review["url"]).click()
+    assert page_board.messages("open") == [review["url"]]
+    assert page_board.messages("acted") == [] and not queue(page_board)["rows"][0]["faded"]
+
+
+def test_see_result_asks_for_it_by_the_items_id_and_shows_what_the_agent_left(built, page_board):
+    state = built["came_back"]
+    item = came(state)
+    page_board.render(state)
+    see(page_board, item)
+    assert sent_to_shell(page_board) == [{"seeResult": item["id"]}]
+    seen = sheet_of(page_board)
+    assert seen["open"] and (seen["title"], seen["note"]) == (
+        "What the agent did",
+        "Reading the result.",
+    )
+    assert (seen["item"], seen["prompt"], seen["start"], seen["done"]) == (
+        item["title"],
+        None,
+        None,
+        None,
+    )
+    show(page_board, left(item))
+    seen = sheet_of(page_board)
+    assert (seen["title"], seen["item"], seen["note"]) == (
+        "What Claude Code did",
+        item["title"],
+        "",
+    )
+    assert seen["facts"] == [
+        "Agent",
+        "Claude Code",
+        "Written",
+        "Jan 15, 08:01",
+        "Summary",
+        "The docs build moves to the new theme. Left for you: the redirects.",
+    ]
+    assert (seen["label"], seen["prompt"], seen["readOnly"]) == (NOT_POSTED, DRAFT, True)
+    # Nothing here starts or posts anything: there is the draft to copy, and the item to close.
+    assert (seen["start"], seen["copy"], seen["copySays"]) == (None, "on", "Copy comment")
+    assert (seen["done"], seen["doneSays"], seen["cancelSays"]) == ("on", "Discard", "Close")
+    page = page_board.page
+    page.locator("#sheet-prompt").press("x")
+    page.locator("#sheet-prompt").press("Enter")
+    assert sheet_of(page_board)["prompt"] == DRAFT
+    page.keyboard.press("Escape")
+    seen = sheet_of(page_board)
+    assert not seen["open"] and seen["focus"] == item["id"]
+    assert sent_to_shell(page_board) == [{"seeResult": item["id"]}]
+
+
+def test_the_summary_keeps_its_lines(built, page_board):
+    read(page_board, built["came_back"])
+    kept = page_board.page.evaluate(
+        "() => { const dd = [...document.querySelectorAll('#sheet-facts dd')].pop();"
+        " return [dd.textContent, getComputedStyle(dd).whiteSpace]; }"
+    )
+    assert kept == [SUMMARY, "pre-wrap"]
+
+
+def test_a_result_with_no_draft_has_no_box_and_is_closed_with_done(built, page_board):
+    item = read(page_board, built["came_back"], comment=False)
+    seen = sheet_of(page_board)
+    assert (seen["prompt"], seen["label"], seen["copy"]) == (None, None, None)
+    assert (seen["done"], seen["doneSays"], seen["start"]) == ("on", "Done", None)
+    page_board.page.locator("#sheet-done").click()
+    assert page_board.messages("closeResult") == [{"id": item["id"], "mark": item["mark"]}]
+    assert not sheet_of(page_board)["open"]
+
+
+def test_discard_closes_the_item_by_its_id_and_mark_and_posts_nothing(built, page_board):
+    state = built["came_back"]
+    item = read(page_board, state)
+    page_board.page.locator("#sheet-done").click()
+    assert sent_to_shell(page_board) == [
+        {"seeResult": item["id"]},
+        {"closeResult": {"id": item["id"], "mark": item["mark"]}},
+    ]
+    assert not sheet_of(page_board)["open"]
+    # The item fades until the board answers, so it is not used twice meanwhile.
+    rows = queue(page_board)["rows"]
+    assert [row["faded"] for row in rows] == [True, False, False]
+    page_board.render(dict(state, needsYou=state["needsYou"][1:]))
+    assert queue(page_board)["rows"][0]["title"] == "Review what Claude Code did on api#3"
+    assert len(page_board.messages("closeResult")) == 1
+
+
+def test_an_item_that_lost_its_result_while_the_sheet_was_open_is_not_closed(built, page_board):
+    state = built["came_back"]
+    item = read(page_board, state)
+    # The board was collected again meanwhile, and the item is no longer one with a result.
+    plain = [dict(n, handedOff=None) if n["id"] == item["id"] else n for n in state["needsYou"]]
+    page_board.render(dict(state, needsYou=plain))
+    page_board.page.locator("#sheet-done").click()
+    assert page_board.messages("closeResult") == [] and not sheet_of(page_board)["open"]
+    # A mark of the wrong shape names no item either.
+    odd = [dict(n, mark="x; rm -rf") if n["id"] == item["id"] else n for n in state["needsYou"]]
+    page_board.render(dict(state, needsYou=odd))
+    see(page_board, item)
+    show(page_board, left(item))
+    assert sheet_of(page_board)["done"] is None
+
+
+def test_a_result_that_was_cut_says_so(built, page_board):
+    read(page_board, built["came_back"], cut=True)
+    assert sheet_of(page_board)["note"] == CUT
+    page_board.page.locator("#sheet-cancel").click()
+    # Only the word of the shell counts: anything but true is not a cut.
+    read(page_board, built["came_back"], cut="yes")
+    assert sheet_of(page_board)["note"] == ""
+
+
+@pytest.mark.parametrize("status", ["ok", "sent", "nofolder", "gone", "error"])
+def test_only_a_result_is_shown_as_a_result(status, built, page_board):
+    state = built["came_back"]
+    item = came(state)
+    page_board.render(state)
+    see(page_board, item)
+    show(page_board, left(item, status=status, prompt="A prompt.", text=""))
+    seen = sheet_of(page_board)
+    assert seen["open"] and seen["note"] == "The hand-off could not be read."
+    assert (seen["prompt"], seen["facts"], seen["done"], seen["start"]) == (None, [], None, None)
+    assert seen["cancelSays"] == "Close"
+
+
+def test_markup_in_a_result_is_shown_as_text_and_nothing_in_it_is_a_link(built, page_board):
+    hostile = states.HOSTILE
+    words = (
+        hostile + " [x](javascript:alert(1)) https://evil.example/x </textarea><img class=pwned>"
+    )
+    state = copy.deepcopy(built["came_back"])
+    item = came(state)
+    item["title"] = hostile
+    item["handedOff"]["result"].update(summary=words, ref='x"><img class=pwned>#1')
+    page_board.render(state)
+    first = queue(page_board)["rows"][0]
+    # The summary is text on the item too, and a name of the wrong shape is no name.
+    assert first["title"] == "Review what Claude Code did"
+    assert first["detail"] == " ".join(words.split())
+    see(page_board, item)
+    show(
+        page_board,
+        left(item, title=hostile, text=hostile, comment=words, facts=[["Summary", words]]),
+    )
+    seen = sheet_of(page_board)
+    assert seen["item"] == seen["note"] == " ".join(hostile.split())
+    assert seen["facts"] == ["Summary", " ".join(words.split())]
+    assert seen["prompt"] == words
+    found = queue(page_board)
+    assert (found["planted"], found["pwned"], found["anchors"]) == (0, "undefined", 0)
+    assert (seen["planted"], seen["pwned"]) == (0, "undefined")
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        "a result",
+        7,
+        [],
+        {},
+        {"summary": 5, "comment": "yes", "ref": 12},
+        {"summary": None, "comment": None, "ref": None},
+    ],
+    ids=repr,
+)
+def test_a_result_of_the_wrong_shape_never_breaks_the_page(result, built, page_board):
+    state = copy.deepcopy(built["came_back"])
+    item = came(state)
+    item["handedOff"]["result"] = result
+    page_board.render(state)
+    first = queue(page_board)["rows"][0]
+    if isinstance(result, dict):
+        # A result with nothing usable in it is still one to open: the sheet has the words.
+        assert first["title"] == "Review what Claude Code did"
+        assert first["detail"] == "It left no summary."
+        assert first["buttons"][0] == ["See result", item["id"], ""]
+    else:
+        # With no result at all the item is drawn as itself, and says the agent left one.
+        assert first["title"] == item["title"] and first["detail"] == item["detail"]
+        assert first["said"] == "Claude Code left a result 1 min ago"
+        assert [b[0] for b in first["buttons"]] == ["Review", "What is this?", "Hand off"]
+    assert queue(page_board)["pwned"] == "undefined"
+
+
+def test_a_result_from_an_agent_the_page_does_not_know_names_none(built, page_board):
+    state = copy.deepcopy(built["came_back"])
+    item = came(state)
+    item["handedOff"]["app"] = "pi"
+    page_board.render(state)
+    first = queue(page_board)["rows"][0]
+    assert first["title"] == "Review what the agent did on site#5"
+    assert first["said"].startswith("The agent left a result 1 min ago, for: ")
+    see(page_board, item)
+    show(page_board, left(item, agent="pi"))
+    assert sheet_of(page_board)["title"] == "What the agent did"
+
+
+def test_without_the_shell_a_result_is_told_and_cannot_be_opened(built, browser):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.route(re.compile(r"^https?://"), lambda route: route.abort())
+    page = context.new_page()
+    page.goto(PAGE.as_uri())
+    page.evaluate("(state) => window.render(state)", built["came_back"])
+    found = page.evaluate(QUEUE)
+    assert found["all"] == 0
+    assert found["rows"][0]["title"] == "Review what Claude Code did on site#5"
+    # With nothing to open the result in, each item keeps its own button.
+    assert [row["buttons"][0][0] for row in found["rows"]] == ["Review", "Open", "Review"]
+    context.close()
+
+
+def test_the_keyboard_reaches_everything_in_the_result_sheet_and_nothing_behind_it(
+    built, page_board
+):
+    item = read(page_board, built["came_back"])
+    page = page_board.page
+    stops = []
+    for _ in range(5):
+        stops.append(sheet_of(page_board)["focus"])
+        page.keyboard.press("Tab")
+    assert stops == ["sheet-cancel", "sheet-prompt", "sheet-copy", "sheet-done", "sheet-cancel"]
+    page.locator("#sheet-done").press("Enter")
+    assert page_board.messages("closeResult") == [{"id": item["id"], "mark": item["mark"]}]
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda size: "%dx%d" % size)
+def test_an_item_with_a_result_is_drawn_whole_at_every_window_size(size, built, open_board):
+    page_board, state, failed = open_board(size), built["came_back"], []
+    for theme in config.THEMES:
+        page_board.render(dict(state, board=dict(state["board"], theme=theme)))
+        found = queue(page_board)
+        left_edge, top, right, bottom = found["panel"]
+        for row in found["rows"][:2]:
+            if not row["shown"] or not row["title"].startswith("Review what Claude Code did on "):
+                failed.append("%s: a result is not drawn: %r" % (theme, row["title"]))
+            for part in row["see"] + [row["box"]]:
+                if part is None:
+                    failed.append("%s: See result is hidden for %r" % (theme, row["title"]))
+                elif part[0] < left_edge - 1 or part[2] > right + 1 or part[3] > bottom + 1:
+                    failed.append("%s: %r leaves the panel: %r" % (theme, row["title"], part))
+        picture(page_board, "board-result", size, theme)
+    assert not failed, "the board at %d by %d in %s:\n  %s" % (
+        size[0],
+        size[1],
+        BROWSER,
+        "\n  ".join(failed),
+    )
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda size: "%dx%d" % size)
+@pytest.mark.parametrize("what", ["result", "result-long", "result-plain", "result-cut"])
+def test_the_result_sheet_fits_the_window_with_everything_in_it_in_reach(
+    what, size, built, open_board
+):
+    page_board, state, failed = open_board(size), built["came_back"], []
+    item = came(state, comment=what != "result-plain")
+    answers = {
+        "result": left(item),
+        "result-long": left(
+            item,
+            title=LONG * 2,
+            facts=[["Agent", "Claude Code"], ["Summary", (LONG + "\n") * 30]],
+            comment=(LONG + "\n\n") * 60,
+        ),
+        "result-plain": left(item, comment="", facts=[["Summary", (LONG + "\n") * 30]]),
+        "result-cut": left(item, cut=True, comment=(LONG + "\n\n") * 60),
+    }
+    for theme in config.THEMES:
+        page_board.render(dict(state, board=dict(state["board"], theme=theme)))
+        see(page_board, item)
+        show(page_board, answers[what])
+        seen = sheet_of(page_board)
+        assert seen["open"] and (seen["prompt"] is None) == (what == "result-plain")
+        assert seen["done"] == "on" and (seen["note"] == CUT) == (what == "result-cut")
+        placed = page_board.page.evaluate(PLACED)
+        assert tuple(placed["window"]) == size
+        failed += ["%s (%s)" % (line, theme) for line in faults(placed)]
+        picture(page_board, "sheet-" + what, size, theme)
+        page_board.page.locator("#sheet-cancel").click()
+        assert not sheet_of(page_board)["open"]
+    where = "the %s sheet at %d by %d in %s" % (what, size[0], size[1], BROWSER)
+    assert not failed, "layout of %s:\n  %s" % (where, "\n  ".join(failed))

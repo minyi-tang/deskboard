@@ -234,14 +234,20 @@ def done_key(session):
     return snooze.token("done", session.get("id"), stamp)
 
 
-def handed_off(entry, found):
+def handed_off(entry, found, url=None):
     """What the page says about an item's hand-off, or None when its line is not about one.
 
     ``found`` is what deskboard.handoff knows of the session. While the line says
     the agent has the item, that is shown as it is. Once the line says the
-    session finished or ended, the line is what counts.
+    session finished or ended, or left a result, the line is what counts.
+
+    ``result`` is there for a line that says so: the summary as one line,
+    whether a comment was drafted, and the pull request by its short name
+    (from ``url``, the item's own link). The words of the result stay in its
+    file; the sheet asks for them.
     """
-    if not entry or entry["why"] not in ("handed", journal.FINISHED, journal.ENDED):
+    back = (journal.FINISHED, journal.ENDED, journal.RESULT)
+    if not entry or entry["why"] not in ("handed",) + back:
         return None
     known = found or {
         "session": None,
@@ -250,9 +256,21 @@ def handed_off(entry, found):
         "what": None,
         "since": entry["at"],
     }
-    if entry["why"] != "handed":
-        return dict(known, state=entry["why"], since=entry["at"])
-    return known
+    left = known.get("result") if entry["why"] == journal.RESULT else None
+    out = dict(known, result=None)
+    if entry["why"] == "handed":
+        return out
+    if entry["why"] == journal.RESULT and not left:
+        # Its line says there was a result, and the file is gone: the session finished, no more is known.
+        return dict(out, state=journal.FINISHED, since=entry["at"])
+    if left:
+        target = handoff.target_of(url)
+        out["result"] = {
+            "summary": handoff.summary_line(left),
+            "comment": bool(left["comment"]),
+            "ref": "%s#%d" % (target["repo"], target["number"]) if target else None,
+        }
+    return dict(out, state=entry["why"], since=entry["at"])
 
 
 def step_down(needs, day):
@@ -262,18 +280,29 @@ def step_down(needs, day):
     in someone else's hands for now: it is drawn under the queue with ``since``,
     the time it went there, and the headline does not count it. Every item says
     in ``handedOff`` what became of its hand-off, when it had one.
+
+    An item whose line the user closed is in neither list: it is done until it
+    changes. An item an agent left a result for comes first among what is not
+    holding up an agent: reading it is a smaller ask than the item was.
     """
     entries = (day or {}).get("entries") or {}
     handoffs = (day or {}).get("handoffs") or {}
     stay, moving = [], []
     for n in needs:
         entry = entries.get(n["id"])
-        n = dict(n, handedOff=handed_off(entry, handoffs.get(n["id"])))
+        if journal.kept(entry, n["mark"]):
+            continue
+        n = dict(n, handedOff=handed_off(entry, handoffs.get(n["id"]), n.get("url")))
         if journal.away(entry, n["mark"]):
             moving.append(dict(n, since=entry["at"]))
         else:
             stay.append(n)
-    return stay, moving
+
+    def rank(n):
+        left = (n["handedOff"] or {}).get("result")
+        return 0 if n.get("blocking") else 1 if left else 2
+
+    return sorted(stay, key=rank), moving
 
 
 def headline(needs, agents):
@@ -329,7 +358,10 @@ def assemble(
         needs = [dict(n, canHandOff=None) for n in needs]
     everything = needs
     needs, hidden = set_aside(everything, snoozes, now)
+    shown = len(needs)
     needs, moving = step_down(needs, day)
+    # What the user closed is in neither list, and no longer part of what a headline is about.
+    closed = shown - len(needs) - len(moving)
     # A finished session the user looked at has had its turn: it leaves Ready to review.
     looked = (day or {}).get("looked") or ()
     finished = [dict(s, key=done_key(s) if day else None) for s in agents["done"]]
@@ -343,7 +375,7 @@ def assemble(
     # The agent may write a headline, but a blocked session always outranks it. So does
     # anything set aside or stepped down: its sentence was written about a list that is no
     # longer the one shown.
-    if triage.get("headline") and not agents["waiting"] and not hidden and not moving:
+    if triage.get("headline") and not agents["waiting"] and not (hidden or moving or closed):
         top = clip(triage["headline"], 120)
     else:
         top = headline(needs, agents)

@@ -25,7 +25,7 @@ recall (past sessions)
 | Board | `deskboard/board.py` | Rank everything into one state object |
 | Agent | `deskboard/agent/` | Run Pi for triage and briefs; validate what it returns |
 | Recall | `deskboard/recall.py` | Search past sessions for context |
-| Hand-off | `deskboard/handoff.py` | Put the prompt for one item together, and start the agent that is set, Claude Code or the Copilot CLI, in a terminal when you press Start |
+| Hand-off | `deskboard/handoff.py` | Put the prompt for one item together, start the agent that is set, Claude Code or the Copilot CLI, in a terminal when you press Start, and read back the result it leaves |
 | Config | `deskboard/config.py` | Your settings, with safe defaults |
 | Page | `web/index.html` | Draw the state object |
 | Shell | `app/main.swift` | The desktop-level window and the timers |

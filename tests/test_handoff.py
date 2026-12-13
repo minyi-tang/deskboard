@@ -189,6 +189,11 @@ def started(cfg, item, prompt=None, now=NOW, opener=left_open, session=SESSION):
     )
 
 
+def into(support, item):
+    """The folder the agent of ``item``'s hand-off leaves its result in."""
+    return handoff.result_folder(support, item["id"])
+
+
 def kept(support):
     """What the hand-offs folder holds, but for its lock."""
     try:
@@ -661,7 +666,10 @@ def test_start_runs_claude_code_in_the_folder_with_the_prompt_as_the_user_left_i
     args, cwd = ran(claude)
     assert cwd == os.path.realpath(checkout)
     # Everything but the last argument is fixed. The last is the prompt, whole.
-    assert args[:-1] == handoff.arguments(claude["bin"], SESSION, cfg["handoff"])[1:]
+    assert (
+        args[:-1]
+        == handoff.arguments(claude["bin"], SESSION, cfg["handoff"], "", into(support, item))[1:]
+    )
     assert args[-1] + "\n" == edited
     base = os.path.join(handoff.folder_of(support), SESSION)
     with open(base + ".md", encoding="utf-8") as f:
@@ -727,7 +735,10 @@ def test_a_title_reaches_the_agent_as_text_and_runs_nothing(
     with open(base + ".md", encoding="utf-8") as f:
         prompt = f.read()
     assert args[-1] + "\n" == prompt and "pwned" in prompt
-    assert args[:-1] == handoff.arguments(claude["bin"], SESSION, cfg["handoff"])[1:]
+    assert (
+        args[:-1]
+        == handoff.arguments(claude["bin"], SESSION, cfg["handoff"], "", into(support, item))[1:]
+    )
     with open(base + ".command", encoding="utf-8") as f:
         assert "pwned" not in f.read()
     # Nothing in the title was run: by the script, or by the shell that read the prompt.
@@ -1049,6 +1060,7 @@ def test_a_session_with_no_log_yet_is_starting_and_then_it_is_not():
         "state": "starting",
         "what": None,
         "since": NOW,
+        "result": None,
     }
     last = handoff.STARTING_SECONDS - 1
     assert handoff.state_of(record_of(), EMPTY, NOW + last)["state"] == "starting"
@@ -1072,6 +1084,7 @@ def test_the_state_is_what_the_sessions_lane_says():
         "state": "running",
         "what": "Read the failing run",
         "since": NOW + 30,
+        "result": None,
     }
     assert state(waiting=[other, waiting]) == {
         "session": SESSION,
@@ -1079,6 +1092,7 @@ def test_the_state_is_what_the_sessions_lane_says():
         "state": "waiting",
         "what": "Fix the test or the code?",
         "since": NOW + 50,
+        "result": None,
     }
     assert state(done=[done]) == {
         "session": SESSION,
@@ -1086,6 +1100,7 @@ def test_the_state_is_what_the_sessions_lane_says():
         "state": "finished",
         "what": "Asks: Push it?",
         "since": NOW + 80,
+        "result": None,
     }
     assert state(waiting=[other])["state"] == "starting"
 
@@ -1102,6 +1117,7 @@ def test_a_closed_terminal_ends_a_session_that_had_not_finished():
             "state": "ended",
             "what": None,
             "since": NOW,
+            "result": None,
         }
     # Its last turn was complete when the terminal closed: that is finished, not cut short.
     found = handoff.state_of(record_of(), dict(EMPTY, done=[done]), NOW + 100, over=True)
@@ -1252,6 +1268,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
         "state": "starting",
         "what": None,
         "since": NOW,
+        "result": None,
     }
     assert state["needsYou"][0]["handedOff"] is None
 
@@ -1263,6 +1280,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
         "state": "running",
         "what": "Read the failing run",
         "since": NOW + 30,
+        "result": None,
     }
 
     # The agent asks something: its question is in Needs you, and the item stays with it.
@@ -1279,6 +1297,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
         "state": "waiting",
         "what": "Fix the test or the code?",
         "since": NOW + 50,
+        "result": None,
     }
     # Hours of work are not a reason to come back. Finishing is.
     assert len(board.build_state(cfg, now=NOW + 50 + 2 * 3600)["inProgress"]) == 1
@@ -1293,6 +1312,7 @@ def test_a_handed_off_item_steps_down_and_shows_what_its_session_is_doing(
         "state": "finished",
         "what": None,
         "since": int(NOW + 100),
+        "result": None,
     }
     assert back["canHandOff"] == "checks"
     assert "- [ ] Checks are failing: Add a price cache (08:01, the agent finished)" in file_text(
@@ -1322,6 +1342,7 @@ def test_closing_the_terminal_mid_run_brings_the_item_back(cfg, support, checkou
         "state": "ended",
         "what": None,
         "since": int(NOW + 65),
+        "result": None,
     }
     assert (
         "- [ ] Checks are failing: Add a price cache (08:01, the agent's session ended)"
@@ -1391,6 +1412,7 @@ def test_a_line_about_a_hand_off_is_drawn_even_when_its_record_is_gone(cfg):
         "state": "started",
         "what": None,
         "since": int(NOW),
+        "result": None,
     }
     (back,) = drawn(journal.OPEN, "ended")["needsYou"]
     assert back["handedOff"] == {
@@ -1399,6 +1421,7 @@ def test_a_line_about_a_hand_off_is_drawn_even_when_its_record_is_gone(cfg):
         "state": "ended",
         "what": None,
         "since": int(NOW),
+        "result": None,
     }
     (opened,) = drawn(journal.AWAY, "opened")["inProgress"]
     assert opened["handedOff"] is None
@@ -1483,8 +1506,12 @@ def test_launch_print_prints_the_prompt_and_the_command_and_starts_nothing(
             in out
         )
         assert "\nPrompt:\n\nThis is a hand-off from my Deskboard" in out
-        assert out.endswith("and what is left for me.\n")
+        # The prompt names the file the result goes in, and the command the folder it is in.
+        assert "\n    %s\n" % handoff.result_path(support, item["id"]) in out
+        assert " --add-dir %s " % into(support, item) in out
+        assert out.endswith("Then end with the same summary here.\n")
     assert not os.path.exists(handoff.folder_of(support))
+    assert not os.path.exists(handoff.results_of(support))
     assert not (claude["out"] / "args").exists()
     assert [n["id"] for n in collected(config_file, capsys)["needsYou"]] == [item["id"]]
 
@@ -1653,10 +1680,18 @@ def test_the_sheet_names_copilot_and_says_what_it_can_and_cannot_refuse(
     kept_prompt = os.path.join(support, "handoffs", handoff.SAMPLE_ID + ".md")
     assert plan["command"] == (
         "cd %s && git worktree add -b deskboard-00000000 %s && cd %s && "
-        "%s --session-id %s '--name=Hand-off: failing checks on website#12' "
+        "%s --session-id %s '--name=Hand-off: failing checks on website#12' --add-dir %s "
         "'--deny-tool=shell(git push)' '--deny-tool=shell(gh release)' "
         '"--interactive=$(cat %s)"'
-        % (checkout, tree, tree, cfg["handoff"]["bin"], handoff.SAMPLE_ID, kept_prompt)
+        % (
+            checkout,
+            tree,
+            tree,
+            cfg["handoff"]["bin"],
+            handoff.SAMPLE_ID,
+            into(support, item),
+            kept_prompt,
+        )
     )
     assert "price cache" not in plan["command"]
     # The prompt is the same one: only who is given it changed.
@@ -1681,7 +1716,7 @@ def test_without_a_worktree_copilot_runs_in_the_checkout_itself(
         "cd %s && %s --session-id " % (checkout, cfg["handoff"]["bin"])
     )
     assert " --mode plan " in plan["command"]
-    assert "worktree" not in plan["prompt"]
+    assert "new git worktree" not in plan["prompt"]
 
     assert started(cfg, item, opener=run_script)["status"] == "ok"
     args, cwd = ran({"out": tmp_path / "ran"})
@@ -1729,6 +1764,8 @@ def test_start_runs_copilot_in_a_worktree_git_made_with_the_prompt_as_one_value(
         "--session-id",
         SESSION,
         "--name=Hand-off: review of website#12",
+        "--add-dir",
+        into(support, item),
         "--deny-tool=shell(git push)",
         "--deny-tool=shell(gh release)",
         "--interactive=" + edited.rstrip("\n"),
@@ -1767,6 +1804,7 @@ def test_a_worktree_that_cannot_be_made_starts_no_copilot(copilot_cfg, support, 
         "state": "ended",
         "what": None,
         "since": NOW,
+        "result": None,
     }
 
 
@@ -1793,6 +1831,7 @@ def test_a_copilot_hand_off_is_followed_through_the_copilot_source(
         "state": "starting",
         "what": None,
         "since": NOW,
+        "result": None,
     }
 
     working = [
@@ -1809,6 +1848,7 @@ def test_a_copilot_hand_off_is_followed_through_the_copilot_source(
         "state": "running",
         "what": None,
         "since": NOW + 30,
+        "result": None,
     }
     # The lane calls the session by the name the hand-off gave it, in its repository.
     (running,) = state["agents"]["running"]
@@ -1924,3 +1964,694 @@ def test_launch_print_shows_the_copilot_command_and_starts_nothing(
     assert "git worktree add -b deskboard-00000000 " in out
     assert "'--deny-tool=shell(git push)'" in out and '"--interactive=$(cat ' in out
     assert kept(support) == [] and not (tmp_path / "ran" / "args").exists()
+
+
+# What the agent left: the result file, read as text from outside.
+
+
+RESULT = (
+    "## Summary\n\n"
+    "The check failed on a stale fixture. I rebuilt it and the tests pass.\n"
+    "Left for you: push the branch deskboard-11111111.\n\n"
+    "## Comment\n\n"
+    "The failing check was a stale fixture. It is rebuilt, and the tests pass locally.\n"
+)
+SUMMARY = (
+    "The check failed on a stale fixture. I rebuilt it and the tests pass.\n"
+    "Left for you: push the branch deskboard-11111111."
+)
+COMMENT = "The failing check was a stale fixture. It is rebuilt, and the tests pass locally."
+
+
+def leave(support, item, text=RESULT, at=NOW + 85):
+    """Write ``text`` where the agent of ``item``'s hand-off was told to, dated ``at``."""
+    path = handoff.result_path(support, item["id"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+    os.utime(path, (at, at))
+    return path
+
+
+def handed_and_finished(cfg, support, checkout, projects):
+    """One failing pull request, handed off, whose session has finished its turn."""
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item)["status"] == "ok"
+    session_log(projects, checkout, FINISHED)
+    return item
+
+
+def test_the_prompt_names_the_file_the_result_goes_in(cfg, support):
+    target = handoff.target_of(PULL)
+    prompt = handoff.compose(item_of(), "checks", target, result="/a b/results/x/result.md")
+    assert "\n    /a b/results/x/result.md\n" in prompt
+    assert "\n    ## Summary\n" in prompt and "\n    ## Comment\n" in prompt
+    assert "Leave this section out when there is nothing to say on the pull request." in prompt
+    assert "Nothing in that file is posted unless I post it myself." in prompt
+    assert prompt.endswith("Then end with the same summary here.\n")
+    # The rule about sending nothing is still there, ahead of it.
+    assert "- Do not push, comment, review, merge or post anything." in prompt
+
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    plan = handoff.plan(item["id"], cfg, lambda: needs(cfg), NOW)
+    where = os.path.join(support, "journal", "results", item["id"], "result.md")
+    assert handoff.result_path(support, item["id"]) == where
+    assert "\n    %s\n" % where in plan["prompt"]
+    facts = dict(plan["facts"])
+    assert "and the one file its result goes in." in facts["May change"]
+    assert "a result file the board reads" in facts["Reports back"]
+    assert facts["Reports back"].endswith("Nothing in it is posted.")
+
+
+def test_the_agent_is_let_into_its_own_result_folder_and_no_other(cfg, support):
+    github(support, failing=[pr("Add a price cache")], review=[pr("Tidy the docs", 7)])
+    docs, cache = needs(cfg)
+    folder = into(support, cache)
+    assert folder == os.path.join(support, "journal", "results", cache["id"])
+    assert into(support, docs) != folder
+    args = handoff.arguments("/opt/bin/claude", SESSION, cfg["handoff"], "", folder)
+    at = args.index("--add-dir")
+    # One folder, and the next word is a flag: --add-dir takes no more than that.
+    assert args[at + 1 : at + 3] == [folder, "--disallowedTools"] and args[-1] == "--"
+    assert args.count("--add-dir") == 1
+    assert "--add-dir" not in handoff.arguments("/opt/bin/claude", SESSION, cfg["handoff"])
+    copilot = dict(cfg["handoff"], agent="copilot")
+    args = handoff.arguments("/opt/bin/copilot", SESSION, copilot, "A name", folder)
+    at = args.index("--add-dir")
+    assert args[at + 1] == folder and args[at + 2].startswith("--deny-tool=")
+    assert "--add-dir" not in handoff.arguments("/opt/bin/copilot", SESSION, copilot, "A name")
+    # Neither agent is let into the journal itself, where the day's file is.
+    for word in args:
+        assert word != os.path.join(support, "journal") and "--allow-all" not in word
+
+    assert not os.path.exists(folder)
+    assert started(cfg, cache)["status"] == "ok"
+    assert os.listdir(folder) == [] and stat.S_IMODE(os.stat(folder).st_mode) == 0o700
+    assert not os.path.exists(into(support, docs))
+
+
+def test_a_new_hand_off_starts_with_an_empty_result_folder(cfg, support, tmp_path):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    folder = into(support, item)
+    leave(support, item)
+    # What an earlier session could have put there for the next one to load.
+    for name in (".github/skills/x/SKILL.md", ".claude/settings.json", "notes.txt"):
+        os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+        with open(os.path.join(folder, name), "w") as f:
+            f.write("planted")
+    assert started(cfg, item)["status"] == "ok"
+    assert os.listdir(folder) == []
+    assert handoff.read_result(support, handoff.read_record(support, item["id"])) is None
+
+    # A link in its place is taken away, and what it pointed at is left alone.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "result.md").write_text(RESULT)
+    os.rmdir(folder)
+    os.symlink(str(elsewhere), folder)
+    with open(os.path.join(handoff.folder_of(support), SESSION + handoff.ENDED), "w"):
+        pass
+    back = needs(cfg, NOW + 30)[0]
+    assert back["handedOff"]["state"] == "ended" and back["handedOff"]["result"] is None
+    assert started(cfg, back, "Again.", NOW + 60, session=OTHER_SESSION)["status"] == "ok"
+    assert not os.path.islink(folder) and os.listdir(folder) == []
+    assert (elsewhere / "result.md").read_text() == RESULT
+
+
+def test_a_result_folder_that_cannot_be_made_starts_nothing(cfg, support, monkeypatch):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+
+    def refuse(support, item_id):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(handoff, "empty_result", refuse)
+    opened = []
+    found = started(cfg, item, opener=lambda path, app: opened.append(path))
+    assert found["status"] == "error" and "session" not in found
+    assert found["text"].startswith(
+        "The folder for the result could not be made, so nothing was started: "
+    )
+    assert opened == [] and kept(support) == []
+    assert needs(cfg)[0]["handedOff"] is None
+
+
+def test_a_result_is_its_two_known_sections():
+    assert handoff.parse_result(RESULT) == {"summary": SUMMARY, "comment": COMMENT, "cut": False}
+    # A heading of any depth, in any case, with or without a colon.
+    loose = "# SUMMARY:\nFixed.\n\n###  comment  \nIt is fixed.\n"
+    assert handoff.parse_result(loose) == {
+        "summary": "Fixed.",
+        "comment": "It is fixed.",
+        "cut": False,
+    }
+    # Words in front of the first section are not part of either.
+    assert handoff.parse_result("Here is my result.\n\n## Summary\nFixed.\n")["summary"] == "Fixed."
+    # A heading of the agent's own, and a second "Comment", are words of the section they are in.
+    own = "## Summary\nFixed.\n## Comment\nTwo things.\n## Concerns\nOne.\n## Comment\nTwo.\n"
+    assert handoff.parse_result(own) == {
+        "summary": "Fixed.",
+        "comment": "Two things.\n## Concerns\nOne.\n## Comment\nTwo.",
+        "cut": False,
+    }
+    # No field of any other name is taken: not an item, a link or a command.
+    other = "## Summary\nFixed.\n## Item\n" + "2" * 16 + "\n## Url\nhttps://evil.example\n"
+    assert set(handoff.parse_result(other)) == {"summary", "comment", "cut"}
+    assert handoff.parse_result(other)["comment"] == ""
+
+
+def test_a_result_in_no_form_is_all_summary_and_an_empty_one_is_none():
+    assert handoff.parse_result("I fixed the check.\nPush it.\n") == {
+        "summary": "I fixed the check.\nPush it.",
+        "comment": "",
+        "cut": False,
+    }
+    assert handoff.parse_result("## Comment\nIt is fixed.\n") == {
+        "summary": "",
+        "comment": "It is fixed.",
+        "cut": False,
+    }
+    for nothing in ("", " \n\t\n", "## Summary\n\n## Comment\n", "## Summary", "\x00\x1b"):
+        assert handoff.parse_result(nothing) is None
+
+
+def test_what_a_result_says_is_kept_as_text_and_made_printable():
+    markup = "<img src=x onerror=alert(1)> [x](javascript:alert(1)) <script>alert(1)</script>"
+    found = handoff.parse_result(
+        "## Summary\n%s\n## Comment\n%s $(touch pwned)\n" % (markup, markup)
+    )
+    # Nothing is taken out of it or read into it: it is text, and the page sets it as text.
+    assert found["summary"] == markup and found["comment"] == markup + " $(touch pwned)"
+    wild = "## Summary\r\nOne\ttab \x1b[31mred\x00 ‮flipped​ end   \r\n\r\n\rTwo\n"
+    assert handoff.parse_result(wild)["summary"] == "One    tab  [31mred   flipped  end\n\n\nTwo"
+    for text in (found["summary"], found["comment"], handoff.parse_result(wild)["summary"]):
+        assert all(ch.isprintable() or ch == "\n" for ch in text)
+
+
+def test_a_result_that_runs_long_is_cut_and_says_so():
+    long_summary = "## Summary\n" + "s" * (handoff.SUMMARY_CHARS + 50) + "\n## Comment\nShort.\n"
+    found = handoff.parse_result(long_summary)
+    assert (len(found["summary"]), found["comment"], found["cut"]) == (
+        handoff.SUMMARY_CHARS,
+        "Short.",
+        True,
+    )
+    long_comment = "## Summary\nShort.\n## Comment\n" + "c" * (handoff.COMMENT_CHARS + 1)
+    found = handoff.parse_result(long_comment)
+    assert (found["summary"], len(found["comment"]), found["cut"]) == (
+        "Short.",
+        handoff.COMMENT_CHARS,
+        True,
+    )
+    exact = "## Summary\nShort.\n## Comment\n" + "c" * handoff.COMMENT_CHARS
+    assert handoff.parse_result(exact)["cut"] is False
+
+
+def result_record(item, at=NOW):
+    return dict(record_of(at), id=item["id"])
+
+
+def test_only_a_plain_file_in_its_own_place_written_since_the_start_is_a_result(
+    cfg, support, tmp_path
+):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    record = result_record(item)
+    assert handoff.read_result(support, record) is None
+    path = leave(support, item)
+    assert handoff.read_result(support, record) == {
+        "summary": SUMMARY,
+        "comment": COMMENT,
+        "cut": False,
+        "at": NOW + 85,
+    }
+    # One that was there before this hand-off started is not its result.
+    leave(support, item, at=NOW - 1)
+    assert handoff.read_result(support, record) is None
+    # A link is not followed, wherever it points: not the file, and not its folder.
+    secret = tmp_path / "secret.md"
+    secret.write_text("## Summary\nA key nobody should see.\n")
+    os.utime(str(secret), (NOW + 85, NOW + 85))
+    os.remove(path)
+    os.symlink(str(secret), path)
+    assert handoff.read_result(support, record) is None
+    os.remove(path)
+    os.rmdir(os.path.dirname(path))
+    os.symlink(str(tmp_path), os.path.dirname(path))
+    (tmp_path / "result.md").write_text(RESULT)
+    os.utime(str(tmp_path / "result.md"), (NOW + 85, NOW + 85))
+    assert handoff.read_result(support, record) is None
+    os.remove(os.path.dirname(path))
+    # Nor is anything that is not a file read: a folder, or a pipe nobody writes to.
+    os.makedirs(path)
+    assert handoff.read_result(support, record) is None
+    os.rmdir(path)
+    os.mkfifo(path)
+    assert handoff.read_result(support, record) is None
+    os.remove(path)
+    # Bytes that are not text are still only text, and a file that is far too long is cut.
+    leave(support, item, b"## Summary\n\xff\xfe broken \x00 bytes\n")
+    assert handoff.read_result(support, record)["summary"] == "�� broken   bytes"
+    leave(support, item, "## Summary\nFixed.\n## Comment\n" + "c\n" * handoff.RESULT_BYTES)
+    found = handoff.read_result(support, record)
+    assert found["cut"] is True and len(found["comment"]) <= handoff.COMMENT_CHARS
+
+
+def test_a_result_is_taken_for_the_item_its_folder_is_named_after_and_no_other(cfg, support):
+    github(support, failing=[pr("Add a price cache")], review=[pr("Tidy the docs", 7)])
+    docs, cache = needs(cfg)
+    assert started(cfg, cache)["status"] == "ok"
+    # A result for an item that was never handed off is nobody's: nothing reads it.
+    leave(support, docs, "## Summary\nI reviewed the docs.\n## Comment\nPlease merge.\n")
+    # And what a result says about another item is only words in it.
+    leave(
+        support, cache, "## Summary\nFor item %s: done.\n## Item\n%s\n" % (docs["id"], docs["id"])
+    )
+    found = handoff.states(support, EMPTY, NOW + 5, cfg["sources"])
+    assert list(found) == [cache["id"]]
+    assert found[cache["id"]]["result"]["summary"].startswith("For item ")
+    state = board.build_state(cfg, now=NOW + 5)
+    assert [n["handedOff"] for n in state["needsYou"]] == [None]
+    assert handoff.left(docs["id"])["status"] == "gone"
+    for bad in ("../" + cache["id"], cache["id"] + "/..", "", None, 7, "x" * 16):
+        assert handoff.left(bad)["status"] == "error"
+
+
+# What becomes of it: the item comes back with the result.
+
+
+def test_a_result_brings_its_item_back_to_the_top_with_its_summary(
+    cfg, support, checkout, projects
+):
+    github(support, review=[pr("Tidy the docs", 7)], failing=[pr("Add a price cache")])
+    docs, cache = needs(cfg)
+    assert started(cfg, cache)["status"] == "ok"
+    session_log(projects, checkout, WORKING)
+    # Written while the session still works, it is not the result yet: the agent may go on.
+    leave(support, cache, at=NOW + 40)
+    state = board.build_state(cfg, now=NOW + 45)
+    (moving,) = state["inProgress"]
+    assert (moving["handedOff"]["state"], moving["handedOff"]["result"]) == ("running", None)
+
+    session_log(projects, checkout, FINISHED)
+    state = board.build_state(cfg, now=NOW + 100)
+    assert state["inProgress"] == [] and state["headline"] == "Two things need you."
+    # Reading what the agent did comes before the review that was first in line.
+    assert [n["id"] for n in state["needsYou"]] == [cache["id"], docs["id"]]
+    back = state["needsYou"][0]
+    assert back["handedOff"] == {
+        "session": SESSION,
+        "app": "claude",
+        "state": "result",
+        "what": None,
+        "since": int(NOW + 100),
+        "result": {
+            "summary": SUMMARY.replace("\n", " "),
+            "comment": True,
+            "ref": "website#12",
+        },
+    }
+    # The item is still itself: its title, its link, and it can be handed off again.
+    assert (back["title"], back["url"]) == ("Checks are failing: Add a price cache", PULL)
+    assert back["canHandOff"] == "checks"
+    assert "- [ ] Checks are failing: Add a price cache (08:01, the agent left a result)" in (
+        file_text(support)
+    )
+    # The draft is in its file. The state carries the one line and says that there is a draft.
+    assert "stale fixture. It is rebuilt" not in json.dumps(state)
+    # The same news does not move the line again.
+    again = board.build_state(cfg, now=NOW + 160)
+    assert again["needsYou"][0]["handedOff"]["since"] == int(NOW + 100)
+
+
+def test_a_result_waits_behind_an_agent_that_is_held_up(cfg, support, checkout, projects):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item)
+    session_log(projects, checkout, ASKING, session=OTHER_SESSION)
+    state = board.build_state(cfg, now=NOW + 100)
+    assert [(n["source"], bool(n["blocking"])) for n in state["needsYou"]] == [
+        ("agent", True),
+        ("github", False),
+    ]
+    assert state["needsYou"][1]["handedOff"]["state"] == "result"
+
+
+def test_a_result_with_no_comment_says_so_and_a_long_summary_is_one_line(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item, "## Summary\n" + "A line of what I found.\n" * 40)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    left = back["handedOff"]["result"]
+    assert left["comment"] is False and "\n" not in left["summary"]
+    assert len(left["summary"]) <= handoff.SUMMARY_LINE and left["summary"].endswith("…")
+
+
+def test_a_session_that_is_over_with_no_result_comes_back_without_one(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert (back["handedOff"]["state"], back["handedOff"]["result"]) == ("finished", None)
+    assert "(08:01, the agent finished)" in file_text(support)
+    # Written late, by the session or because the user asked for it there, it is still read.
+    leave(support, item, at=NOW + 200)
+    (back,) = board.build_state(cfg, now=NOW + 210)["needsYou"]
+    assert (back["handedOff"]["state"], back["handedOff"]["since"]) == ("result", int(NOW + 210))
+    assert "(08:03, the agent left a result)" in file_text(support)
+
+
+def test_a_closed_terminal_still_leaves_the_result_that_was_written(cfg, support):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item)["status"] == "ok"
+    leave(support, item)
+    with open(os.path.join(handoff.folder_of(support), SESSION + handoff.ENDED), "w"):
+        pass
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert back["handedOff"]["state"] == "result" and back["handedOff"]["app"] == "claude"
+
+
+def test_a_line_that_says_result_with_no_file_left_says_the_agent_finished(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    path = leave(support, item)
+    assert board.build_state(cfg, now=NOW + 100)["needsYou"][0]["handedOff"]["state"] == "result"
+    os.remove(path)
+    (back,) = board.build_state(cfg, now=NOW + 130)["needsYou"]
+    assert (back["handedOff"]["state"], back["handedOff"]["result"]) == ("finished", None)
+    # And with no record of the hand-off either, the line alone still says what it can.
+    os.remove(os.path.join(handoff.folder_of(support), item["id"] + ".json"))
+    (back,) = board.build_state(cfg, now=NOW + 160)["needsYou"]
+    assert (back["handedOff"]["state"], back["handedOff"]["session"]) == ("finished", None)
+
+
+def test_a_stand_in_agent_writes_its_result_where_it_was_told_to(
+    cfg, support, checkout, projects, tmp_path
+):
+    # In place of the agent: it finds the folder it was let into and leaves a result there.
+    body = (
+        'prev=""\nfor a in "$@"; do [ "$prev" = "--add-dir" ] && into="$a"; prev="$a"; done\n'
+        "printf '## Summary\\nRebuilt the fixture.\\n\\n## Comment\\nIt is fixed.\\n' "
+        '> "$into/result.md"\n'
+    )
+    cfg["handoff"]["bin"] = stand_in(tmp_path, body)["bin"]
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert started(cfg, item, opener=run_script)["status"] == "ok"
+    path = handoff.result_path(support, item["id"])
+    with open(path, encoding="utf-8") as f:
+        assert f.read() == "## Summary\nRebuilt the fixture.\n\n## Comment\nIt is fixed.\n"
+    # The tests' clock is not the Mac's: date the file as written a minute into the hand-off.
+    os.utime(path, (NOW + 60, NOW + 60))
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert back["handedOff"]["result"] == {
+        "summary": "Rebuilt the fixture.",
+        "comment": True,
+        "ref": "website#12",
+    }
+
+
+# Closing a result: the item is done until something about it changes.
+
+
+def closing(support, item, now):
+    return journal.closed(support, item["id"], item["mark"], now, git=False)
+
+
+def test_closing_a_result_makes_its_item_done_without_posting_anything(
+    cfg, support, checkout, projects, claude
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert closing(support, back, NOW + 120) is True
+    assert "- [x] Checks are failing: Add a price cache (08:02, you closed the agent's result)" in (
+        file_text(support)
+    )
+    state = board.build_state(cfg, now=NOW + 130)
+    assert state["needsYou"] == [] and state["inProgress"] == [] and state["setAside"] == 0
+    assert state["headline"] == "Nothing needs you right now."
+    # It stays done for as long as GitHub lists it unchanged: an hour on, and the next day.
+    assert board.build_state(cfg, now=NOW + 3600)["needsYou"] == []
+    state = board.build_state(cfg, now=NOW + 86400 + 60)
+    assert state["needsYou"] == [] and state["inProgress"] == []
+    carried = file_text(support, "2027-01-16")
+    assert "- [x] Checks are failing: Add a price cache (Jan 15 08:02, you closed" in carried
+    # Nothing was run but the agent itself, once: no `gh`, no second start.
+    assert kept(support) == sorted([item["id"] + ".json", SESSION + ".command", SESSION + ".md"])
+    # A second click has nothing left to close.
+    assert closing(support, back, NOW + 140) is False
+
+
+def test_only_a_line_that_says_result_can_be_closed(cfg, support, checkout, projects):
+    github(support, review=[pr("Tidy the docs", 7)], failing=[pr("Add a price cache")])
+    docs, cache = needs(cfg)
+    # An item nobody handed off, one the agent still has, and one that came back with no result.
+    assert closing(support, docs, NOW + 5) is False
+    assert started(cfg, cache)["status"] == "ok"
+    assert closing(support, cache, NOW + 10) is False
+    session_log(projects, checkout, FINISHED)
+    board.build_state(cfg, now=NOW + 100)
+    assert closing(support, cache, NOW + 110) is False
+    leave(support, cache, at=NOW + 120)
+    board.build_state(cfg, now=NOW + 130)
+    assert journal.closed(support, cache["id"], "f" * 16, NOW + 140, git=False) is False
+    assert journal.closed(support, "2" * 16, cache["mark"], NOW + 140, git=False) is False
+    for bad in (("x; rm", "a" * 16), ("1" * 16, "nope"), ("", ""), (None, None)):
+        with pytest.raises(ValueError):
+            journal.closed(support, bad[0], bad[1], NOW, git=False)
+    assert [n["id"] for n in needs(cfg, NOW + 150)] == [cache["id"], docs["id"]]
+    assert closing(support, cache, NOW + 160) is True
+    assert [n["id"] for n in needs(cfg, NOW + 170)] == [docs["id"]]
+
+
+def test_opening_the_pull_request_does_not_answer_what_the_agent_left(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert journal.opened(support, back["id"], back["mark"], NOW + 110, git=False) is False
+    (still,) = board.build_state(cfg, now=NOW + 120)["needsYou"]
+    assert still["handedOff"]["state"] == "result"
+
+
+def test_handing_an_item_off_again_drops_the_result_it_came_back_with(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    path = leave(support, item)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    found = started(cfg, back, "Try again, smaller.", NOW + 200, session=OTHER_SESSION)
+    assert found["status"] == "ok" and not os.path.exists(path)
+    state = board.build_state(cfg, now=NOW + 205)
+    (moving,) = state["inProgress"]
+    assert (moving["handedOff"]["session"], moving["handedOff"]["result"]) == (OTHER_SESSION, None)
+    assert handoff.left(item["id"])["status"] == "gone"
+
+
+def test_a_closed_line_stays_done_until_its_item_changes_or_leaves_and_returns():
+    it = listed()
+    entries = {it["id"]: entry_of(it, journal.DONE, "closed")}
+    result = {it["id"]: journal.RESULT}
+    assert settle(entries, [it], NOW + 5 * 86400, result) == (entries, [])
+    # Something about it changed: it is back, and says why.
+    after, changes = settle(entries, [dict(it, mark="b" * 16)], NOW + 60, result)
+    assert after[it["id"]] == dict(
+        entries[it["id"]], state=journal.OPEN, why="changed", at=int(NOW + 60), mark="b" * 16
+    )
+    assert changes == [("changed", it["title"])]
+    # Its source stopped listing it: the line says so, and listed again it is back.
+    gone, changes = settle(entries, [], NOW + 60, result)
+    assert (gone[it["id"]]["state"], gone[it["id"]]["why"]) == (journal.DONE, "gone")
+    assert changes == [("gone", it["title"])]
+    back, changes = settle(gone, [it], NOW + 120, result)
+    assert (back[it["id"]]["state"], changes) == (journal.OPEN, [("again", it["title"])])
+    # A source that did not answer says nothing: the line stays as the user left it.
+    quiet, changes = journal.settle(entries, [], set(), NOW + 60, BACK, result)
+    assert (quiet, changes) == (entries, [])
+
+
+def test_a_result_moves_a_handed_off_line_and_one_that_came_back_without_it():
+    it = listed()
+    result = {it["id"]: journal.RESULT}
+    entries = {it["id"]: entry_of(it, journal.AWAY, "handed")}
+    after, changes = settle(entries, [it], NOW + 90, result)
+    assert after[it["id"]] == dict(
+        entries[it["id"]], state=journal.OPEN, why="result", at=int(NOW + 90)
+    )
+    assert changes == [("result", it["title"])]
+    assert settle(after, [it], NOW + 120, result) == (after, [])
+    for why in (journal.FINISHED, journal.ENDED):
+        came = {it["id"]: entry_of(it, journal.OPEN, why)}
+        later, changes = settle(came, [it], NOW + 300, result)
+        assert (later[it["id"]]["why"], later[it["id"]]["at"]) == ("result", int(NOW + 300))
+        assert changes == [("result", it["title"])]
+    # A result never moves a line that is not about a hand-off.
+    for state, why in ((journal.OPEN, "new"), (journal.AWAY, "opened"), (journal.OPEN, "waiting")):
+        plain = {it["id"]: entry_of(it, state, why)}
+        assert settle(plain, [it], NOW + 60, result)[0][it["id"]]["why"] == why
+
+
+def test_the_lines_of_a_result_read_like_the_others(support):
+    it = listed()
+    for state, why, words in (
+        (
+            journal.OPEN,
+            "result",
+            "- [ ] Checks are failing: Add a price cache (08:00, the agent left a result) <!--",
+        ),
+        (
+            journal.DONE,
+            "closed",
+            "- [x] Checks are failing: Add a price cache (08:00, you closed the agent's result) <!--",
+        ),
+    ):
+        entries = {it["id"]: entry_of(it, state, why)}
+        journal.write(support, TODAY, entries)
+        assert words in file_text(support)
+        assert journal.read(support, TODAY) == entries
+    assert journal.message(TODAY, [("result", it["title"])]).startswith("Back: Checks are")
+    assert journal.message(TODAY, [("closed", it["title"])]).startswith("Closed: Checks are")
+
+
+# The result sheet, and the commands the Mac shell runs for it.
+
+
+def test_the_sheet_is_given_the_summary_and_the_draft_as_they_were_read(
+    cfg, support, checkout, projects
+):
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item)
+    assert handoff.left(item["id"]) == {
+        "id": item["id"],
+        "status": "result",
+        "text": "",
+        "title": "Checks are failing: Add a price cache",
+        "agent": "claude",
+        "facts": [
+            ["Agent", "Claude Code"],
+            ["Written", "Jan 15, 08:01"],
+            ["Summary", SUMMARY],
+        ],
+        "comment": COMMENT,
+        "cut": False,
+    }
+    leave(support, item, "## Comment\nOnly a draft.\n")
+    found = handoff.left(item["id"])
+    assert found["facts"][-1] == ["Summary", "It left no summary."]
+    assert found["comment"] == "Only a draft."
+    leave(support, item, "## Summary\nNothing to say on the pull request.\n")
+    assert handoff.left(item["id"])["comment"] == ""
+    leave(support, item, "## Summary\n" + "s" * 5000)
+    assert handoff.left(item["id"])["cut"] is True
+    markup = "<img src=x onerror=alert(1)> [x](javascript:alert(1))"
+    leave(support, item, "## Summary\n%s\n## Comment\n%s\n" % (markup, markup))
+    found = handoff.left(item["id"])
+    assert found["facts"][-1] == ["Summary", markup] and found["comment"] == markup
+
+
+def test_a_result_sheet_that_goes_wrong_says_why_and_never_raises(cfg, support, monkeypatch):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    assert handoff.left(item["id"]) == {
+        "id": item["id"],
+        "status": "gone",
+        "text": "No result is kept for this item.",
+    }
+    assert started(cfg, item)["status"] == "ok"
+    assert handoff.left(item["id"])["status"] == "gone"
+
+    def broken(support, item_id):
+        raise RuntimeError("disk on fire\n\x1b[31m")
+
+    monkeypatch.setattr(handoff, "read_record", broken)
+    found = handoff.left(item["id"])
+    assert (found["status"], found["text"]) == ("error", "disk on fire [31m")
+
+
+def test_launch_result_prints_what_the_sheet_is_given(
+    config_file, support, checkout, projects, capsys, monkeypatch
+):
+    github(support, failing=[pr("Add a price cache")], at=time.time())
+    (item,) = collected(config_file, capsys)["needsYou"]
+    asked = ["--config", config_file, "launch", "--item", item["id"], "--result"]
+    assert cli.main(asked) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "gone"
+    typed(monkeypatch, "Fix it.")
+    monkeypatch.setattr(handoff, "open_terminal", left_open)
+    assert cli.main(["--config", config_file, "launch", "--item", item["id"], "--start"]) == 0
+    capsys.readouterr()
+    leave(support, item, at=time.time() + 5)
+    assert cli.main(asked) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert set(found) == {"id", "status", "text", "title", "agent", "facts", "comment", "cut"}
+    assert (found["status"], found["comment"]) == ("result", COMMENT)
+    for bad in ("nope", "../x", ""):
+        assert cli.main(["--config", config_file, "launch", "--item", bad, "--result"]) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "error"
+
+
+def test_journal_closed_is_what_done_and_discard_run(
+    config_file, support, checkout, projects, capsys, monkeypatch
+):
+    start = time.time()
+    github(support, failing=[pr("Add a price cache")], at=start)
+    (item,) = collected(config_file, capsys)["needsYou"]
+    closed = ["--config", config_file, "journal", "closed", item["id"], item["mark"]]
+    # Nothing came back yet, so there is nothing to close.
+    assert cli.main(closed) == 1
+    assert capsys.readouterr().out == "That is not on the board any more.\n"
+    typed(monkeypatch, "Fix it.")
+    monkeypatch.setattr(handoff, "open_terminal", left_open)
+    assert cli.main(["--config", config_file, "launch", "--item", item["id"], "--start"]) == 0
+    capsys.readouterr()
+    with open(os.path.join(handoff.folder_of(support), started_session(support, item)), "w"):
+        pass
+    leave(support, item, at=time.time() + 5)
+    (back,) = collected(config_file, capsys)["needsYou"]
+    assert back["handedOff"]["state"] == "result"
+    assert cli.main(closed) == 0
+    assert capsys.readouterr().out == "Noted.\n"
+    state = collected(config_file, capsys)
+    assert state["needsYou"] == [] and state["inProgress"] == []
+    assert cli.main(closed) == 1
+    capsys.readouterr()
+    for bad in (["x; rm", item["mark"]], [item["id"], "nope"], []):
+        assert cli.main(["--config", config_file, "journal", "closed"] + bad) == 2
+        assert "journal needs an id and mark" in capsys.readouterr().err
+
+
+def started_session(support, item):
+    """The name of the file that says the script of ``item``'s hand-off is over."""
+    with open(os.path.join(handoff.folder_of(support), item["id"] + ".json")) as f:
+        return json.load(f)["session"] + handoff.ENDED
+
+
+@needs_git
+def test_a_result_is_kept_in_the_journals_own_history(cfg, support, checkout, projects):
+    cfg["journal"]["git"] = True
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item)
+    board.build_state(cfg, now=NOW + 100)
+    folder = journal.folder_of(support)
+    log = subprocess.run(
+        ["git", "-C", folder, "log", "--name-only", "--format=%s"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
+    # The commit that says the item is back holds the file the agent left.
+    assert "Back: Checks are failing: Add a price cache" in log
+    assert "results/%s/result.md" % item["id"] in log
+    # Deskboard commits there and nothing else: no remote was added, nothing is pushed.
+    remotes = subprocess.run(
+        ["git", "-C", folder, "remote"], check=True, capture_output=True, text=True, timeout=30
+    ).stdout
+    assert remotes == ""
