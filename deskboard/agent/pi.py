@@ -65,6 +65,29 @@ def find_binary(name, settings, more=()):
     return shutil.which(name, path=search)
 
 
+def link_folders(binary):
+    """The folder of ``binary`` and of each link it points through, the real file's first."""
+    folders, path = [], os.path.abspath(binary)
+    for _ in range(8):
+        folders.append(os.path.dirname(path))
+        if not os.path.islink(path):
+            break
+        path = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+    return folders[::-1]
+
+
+def search_path(binary, current):
+    """The PATH for running ``binary``.
+
+    The folders the binary is linked through come first. A runner installed with
+    npm is a script that starts ``node``, and often a link from Homebrew's bin
+    to nvm's bin to the package: the node in nvm's bin is the one it was
+    installed for, and another node earlier on PATH may not even start.
+    """
+    folders = link_folders(binary) + ["/opt/homebrew/bin", "/usr/local/bin"]
+    return os.pathsep.join(dict.fromkeys(folders + [current or "/usr/bin:/bin"]))
+
+
 def find(settings):
     """The path to the ``pi`` binary, or None."""
     return find_binary("pi", settings)
@@ -93,14 +116,7 @@ def run(settings, system_prompt, message, cwd):
     args = command(binary, settings, system_prompt, message)
     env = dict(os.environ)
     env.update(settings.get("env", {}))
-    env["PATH"] = os.pathsep.join(
-        [
-            os.path.dirname(binary),
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            env.get("PATH", "/usr/bin:/bin"),
-        ]
-    )
+    env["PATH"] = search_path(binary, env.get("PATH"))
     try:
         # cwd is the support folder so no project's .pi resources are picked up.
         result = subprocess.run(

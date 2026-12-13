@@ -138,14 +138,7 @@ def run(settings, system_prompt, message, cwd):
         raise ClaudeError("claude was not found. Install it, or set agent.bin in config.toml")
     args = command(binary, settings, system_prompt, message)
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join(
-        [
-            os.path.dirname(binary),
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            env.get("PATH", "/usr/bin:/bin"),
-        ]
-    )
+    env["PATH"] = pi.search_path(binary, env.get("PATH"))
     try:
         # cwd is the support folder so no project's CLAUDE.md or .mcp.json is picked up.
         result = subprocess.run(

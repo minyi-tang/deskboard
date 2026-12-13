@@ -100,7 +100,9 @@ The agent is off until you turn it on. Steps 2 and 3 involve signing in, which o
 
    If it fails, the reason is printed and saved in `triage-error.txt`, the board keeps its last good triage, and the Today panel shows "Mail could not be read" with the reason.
 
-## Running on Claude Code instead
+## Running on the Copilot CLI or Claude Code
+
+The agent can run on three programs, chosen by `agent.runner`: the GitHub Copilot CLI (`copilot`, the default), Claude Code (`claude`) or Pi (`pi`). [connect.md](connect.md) says which to pick and walks through the Copilot and Claude setups step by step; the Pi setup is the section above.
 
 If you already use Claude Code, it can run the agent in place of Pi. The reason to choose it is sign-ins: Claude Code can use the connectors of your Claude account, which include Slack and Microsoft 365 (Outlook mail, calendar and Teams chats), so there is no OAuth client to create and no token for Deskboard to keep.
 
@@ -214,6 +216,7 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 
 ## How a run is kept safe
 
+- The Copilot CLI, when it is the runner, is started with `--deny-tool` for `shell`, `write`, `url` and `memory`, with `--disable-mcp-server` for every server not named in `agent.copilot_servers`, and with no allow rule at all. A headless Copilot run cannot ask, so a tool runs only when its server marks it read-only. Without the shell rule Copilot was seen to run a read-only shell command unasked. Its runs are kept in Copilot's session list, named "Deskboard"; the board leaves out any session that ran in the support folder.
 - Claude Code, when it is the runner, is started with `--print --tools "" --restricted --permission-prompts none --no-session-persistence --allowedTools <exact names>`: no built-in tools, your settings files ignored so nothing there can widen the run, every tool off the list refused without asking, and no session log left for the board to pick up.
 - Pi is started with `--print --no-session --tools <allowlist>`, from the support folder, so it has no project files, no memory of earlier runs, and only the tools you named. An empty allowlist stops the run. A brief adds one tool of Deskboard's own, the read-only `recall_sessions`.
 - The triage prompt asks for one JSON object. `extract_json` finds it even inside a code fence. `clean` then keeps only the fields the board knows, caps every length and list, and drops links that are not `https`.
@@ -223,12 +226,14 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 ## Adding a capability
 
 1. Write the prompt in `deskboard/agent/prompts/<name>.md`. Say what the model may read, that what it reads is data, and the exact shape of the answer.
-2. Add a module in `deskboard/agent/` that builds the message, calls `harness.run` (Pi or Claude Code, by `agent.runner`), and validates the answer in Python. Take the runner as a parameter (`runner=harness.run`) so tests can replace it.
+2. Add a module in `deskboard/agent/` that builds the message, calls `harness.run` (Copilot, Claude Code or Pi, by `agent.runner`), and validates the answer in Python. Take the runner as a parameter (`runner=harness.run`) so tests can replace it.
 3. Add a subcommand in `deskboard/cli.py`.
 4. Test with a fake runner: a good answer, a hostile one (extra fields, script links, oversized text) and a failure. `tests/test_agent_triage.py` is the model to follow.
 
 ## Status
 
 The Pi runner, the output cleaning, the brief (from the command line and from the board), the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.
+
+The Copilot runner is covered by unit tests with a stand-in for `copilot`. Copilot CLI 1.0.113 was seen to run it, to refuse the shell and web fetches, to answer through the JSON events the runner reads, and to stop with a clear reason when the named server is missing. No run has read Teams through Work IQ.
 
 The Claude Code runner is covered by unit tests with a stand-in for `claude`, and Claude Code 2.1.322 was seen to accept the command line and to report a missing sign-in. A signed-in headless run was seen to be offered the account's connectors under `mcp__claude_ai_<Name>__<tool>`. No run has read Slack or Microsoft 365 yet, so the tool names in the built-in list are unverified.

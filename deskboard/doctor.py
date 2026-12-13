@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 from deskboard import paths
-from deskboard.agent import claude_code, pi
+from deskboard.agent import claude_code, copilot_cli, pi
 from deskboard.text import clip
 
 MIN_PYTHON = (3, 11)
@@ -40,10 +40,10 @@ def result(name, status, detail):
 
 
 def find_tool(name, settings):
-    """The path to ``gh``, ``pi`` or ``claude`` the way the board would find it, or None."""
-    if name in ("pi", "claude"):
-        finder = pi.find if name == "pi" else claude_code.find
-        found = finder(settings["agent"])
+    """The path to ``gh`` or to a runner the way the board would find it, or None."""
+    finders = {"pi": pi.find, "claude": claude_code.find, "copilot": copilot_cli.find}
+    if name in finders:
+        found = finders[name](settings["agent"])
         return found if found and os.path.exists(found) else None
     # The board starts from Finder, where PATH lacks Homebrew.
     search = os.pathsep.join(EXTRA_PATH + [os.environ.get("PATH", "")])
@@ -53,9 +53,7 @@ def find_tool(name, settings):
 def run_command(args, timeout=20):
     """Run a status command. Returns (exit code, stdout); (None, "") if it could not run."""
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join(
-        [os.path.dirname(args[0])] + EXTRA_PATH + [env.get("PATH", "/usr/bin:/bin")]
-    )
+    env["PATH"] = pi.search_path(args[0], env.get("PATH"))
     # The support folder, as for a real run, so no project's .pi resources are picked up.
     support = paths.support_dir()
     try:
@@ -316,10 +314,61 @@ def check_claude(settings, runner, which):
     return out
 
 
+def check_copilot(settings, runner, which):
+    """What a run with the Copilot CLI needs: the binary and a server to read from. No model."""
+    agent = settings["agent"]
+    out = []
+    try:
+        wanted = copilot_cli.names_in(agent, "copilot_servers")
+        copilot_cli.names_in(agent, "copilot_tools")
+    except copilot_cli.CopilotError as exc:
+        return [result("Agent tools", FIX, str(exc))]
+    if not wanted:
+        out.append(result("Agent tools", FIX, "agent.copilot_servers is empty; name a server"))
+    binary = which("copilot", settings)
+    if not binary:
+        out.append(result("Copilot", FIX, "copilot was not found; install it (or set agent.bin)"))
+        return out
+    code, _ = runner([binary, "--version"])
+    if code != 0:
+        out.append(result("Copilot", FIX, "copilot is installed but does not start"))
+        return out
+    out.append(result("Copilot", OK, "installed"))
+    # Copilot has no command that reports a sign-in without calling a model.
+    out.append(
+        result("Copilot sign-in", NOTE, "not checked here; if a run fails, run: copilot login")
+    )
+    code, text = runner([binary, "mcp", "list", "--json"])
+    try:
+        configured = copilot_cli.servers_in(text) if code == 0 else None
+    except copilot_cli.CopilotError:
+        configured = None
+    if configured is None:
+        out.append(result("MCP servers", FIX, "copilot could not list them; run: copilot mcp list"))
+        return out
+    for name in wanted:
+        if name in configured:
+            out.append(result("MCP " + name, OK, "added to Copilot"))
+        elif name == "WorkIQ":
+            out.append(
+                result(
+                    "MCP " + name,
+                    FIX,
+                    "not in Copilot; install Microsoft's Work IQ plugin (docs/connect.md), "
+                    "or name another server in agent.copilot_servers",
+                )
+            )
+        else:
+            out.append(result("MCP " + name, FIX, "not in Copilot; run: copilot mcp add"))
+    return out
+
+
 def check_agent(settings, runner, which):
     agent = settings["agent"]
     if agent["runner"] == "claude":
         return check_claude(settings, runner, which)
+    if agent["runner"] == "copilot":
+        return check_copilot(settings, runner, which)
     out = []
     if not agent["tools"].strip():
         out.append(result("Agent tools", FIX, "agent.tools is empty; name the tools it may use"))
