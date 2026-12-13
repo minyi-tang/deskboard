@@ -10,7 +10,7 @@ import hashlib
 import json
 import time
 
-from deskboard import last_touched, paths, snooze
+from deskboard import journal, last_touched, paths, snooze
 from deskboard.sources import claude_sessions, copilot_sessions, github
 from deskboard.sources import note as note_source
 from deskboard.sources import todo
@@ -216,6 +216,31 @@ def set_aside(needs, snoozes, now):
     return shown, len(needs) - len(shown)
 
 
+def done_key(session):
+    """The name of one finish of a session, for the journal: finishing again later is another."""
+    finished = session.get("finishedAt")
+    stamp = int(finished) if isinstance(finished, (int, float)) and finished == finished else 0
+    return snooze.token("done", session.get("id"), stamp)
+
+
+def step_down(needs, day):
+    """Split the queue into what still needs the user and what they already acted on.
+
+    ``day`` is what journal.current returned. An item whose line says ``[>]`` is
+    in someone else's hands for now: it is drawn under the queue with ``since``,
+    the time it went there, and the headline does not count it.
+    """
+    entries = (day or {}).get("entries") or {}
+    stay, moving = [], []
+    for n in needs:
+        entry = entries.get(n["id"])
+        if journal.away(entry, n["mark"]):
+            moving.append(dict(n, since=entry["at"]))
+        else:
+            stay.append(n)
+    return stay, moving
+
+
 def headline(needs, agents):
     """The one sentence at the top of the board."""
     blocking = sum(1 for n in needs if n.get("blocking"))
@@ -258,6 +283,7 @@ def assemble(
     note=None,
     note_due=False,
     snoozes=None,
+    day=None,
 ):
     """Pure: source results in, state object out."""
     needs = build_needs_you(
@@ -265,15 +291,21 @@ def assemble(
     )
     everything = needs
     needs, hidden = set_aside(everything, snoozes, now)
-    # A wait the user set aside is not announced either; it is once it comes back.
+    needs, moving = step_down(needs, day)
+    # A finished session the user looked at has had its turn: it leaves Ready to review.
+    looked = (day or {}).get("looked") or ()
+    finished = [dict(s, key=done_key(s) if day else None) for s in agents["done"]]
+    agents = dict(agents, done=[s for s in finished if s["key"] not in looked])
+    # A wait the user set aside or went to answer is not announced either; it is once it comes back.
     # The queue starts with one item per waiting session, in the lane's order.
     shown = {n["id"] for n in needs}
     heard = [s for s, n in zip(agents["waiting"], everything) if n["id"] in shown]
     triage = triage or {}
     repos = {s["repo"] for lane in agents.values() for s in lane if s.get("repo")}
     # The agent may write a headline, but a blocked session always outranks it. So does
-    # anything set aside: its sentence was written about a list that is no longer the one shown.
-    if triage.get("headline") and not agents["waiting"] and not hidden:
+    # anything set aside or stepped down: its sentence was written about a list that is no
+    # longer the one shown.
+    if triage.get("headline") and not agents["waiting"] and not hidden and not moving:
         top = clip(triage["headline"], 120)
     else:
         top = headline(needs, agents)
@@ -283,6 +315,8 @@ def assemble(
         "needsYou": needs,
         # How many items the user hid from the queue. The headline does not count them.
         "setAside": hidden,
+        # What the user acted on and is not theirs to move right now; null while the journal is off.
+        "inProgress": moving if day else None,
         "agents": dict(agents, total=sum(len(v) for v in agents.values()), repos=len(repos)),
         "github": gh,
         "today": triage.get("today"),
@@ -327,6 +361,24 @@ def assemble(
     }
 
 
+def journal_day(config, agents, gh, triage, everything, now, support):
+    """Bring today's journal up to date with what the sources list; None while it is off."""
+    if not config["journal"]["enabled"]:
+        return None
+    # A source that did not answer says nothing about its items: they are missing, not done.
+    reporting = set()
+    if agents_enabled(config):
+        reporting.add(journal.AGENT)
+    if not gh.get("disabled") and not ("error" in gh and not gh.get("fetchedAt")):
+        reporting.add(journal.GITHUB)
+    if triage:
+        reporting.add(journal.TRIAGE)
+    # A session can stay in Ready to review this long, so that is how far back a look counts.
+    window = max(config["sources"][name]["done_window_hours"] for name in SESSION_SOURCES)
+    since = now - window * 3600
+    return journal.current(support, everything, reporting, now, config["journal"], since)
+
+
 def build_state(config, warnings=(), now=None):
     """Run every source and assemble the state the page renders."""
     now = time.time() if now is None else now
@@ -352,6 +404,19 @@ def build_state(config, warnings=(), now=None):
     # Every item, hidden or not, so the file can drop entries for what changed or went away.
     everything = build_needs_you(agents, gh, triage, now, sources["github"]["group_failing_above"])
     snoozes = snooze.current(support, everything, now)
+    day = journal_day(config, agents, gh, triage, everything, now, support)
     return assemble(
-        agents, gh, triage, now, config, warnings, status, todos, touched, note, note_due, snoozes
+        agents,
+        gh,
+        triage,
+        now,
+        config,
+        warnings,
+        status,
+        todos,
+        touched,
+        note,
+        note_due,
+        snoozes,
+        day,
     )

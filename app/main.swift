@@ -389,7 +389,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if (body["dismissNote"] as? Bool) == true { endOfDayNote("dismiss") }
         if let id = body["brief"] as? String { brief(id) }
         if let item = body["snooze"] as? [String: Any] { setAside(item) }
-        if body["bringBack"] as? Bool == true { snooze(["clear"]) }
+        if body["bringBack"] as? Bool == true { change(["snooze", "clear"]) }
+        if let item = body["acted"] as? [String: Any] { acted(item) }
+        if let key = body["looked"] as? String { looked(key) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
@@ -465,16 +467,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard let id = item["id"] as? String, let mark = item["mark"] as? String, let how = item["how"] as? String,
               id.count == 16, mark.count == 16, id.allSatisfy(hex.contains), mark.allSatisfy(hex.contains),
               ["hour", "tomorrow", "dismiss"].contains(how) else { return }
-        snooze([how, id, mark])
+        change(["snooze", how, id, mark])
     }
 
-    // Runs `python3 -m deskboard snooze ...`, then collects so the board shows the change at once.
-    private func snooze(_ arguments: [String]) {
+    // What the board hands out to name an item, a mark or a finished session: 16 lowercase hex digits.
+    private func isToken(_ text: String) -> Bool {
+        let hex = Set("0123456789abcdef")
+        return text.count == 16 && text.allSatisfy(hex.contains)
+    }
+
+    // An item's own button was used. The page names the item by the id and mark the state gave it, and
+    // nothing else reaches the command line. `python3 -m deskboard journal opened` checks both again and
+    // marks the item's line in the journal, so the next collect draws it under the queue.
+    private func acted(_ item: [String: Any]) {
+        guard let id = item["id"] as? String, let mark = item["mark"] as? String,
+              isToken(id), isToken(mark) else { return }
+        change(["journal", "opened", id, mark])
+    }
+
+    // A finished session was opened: the page names it by the key the state gave that finish.
+    // `python3 -m deskboard journal looked` finds the session again itself and takes it out of the lane.
+    private func looked(_ key: String) {
+        guard isToken(key) else { return }
+        change(["journal", "looked", key])
+    }
+
+    // Runs `python3 -m deskboard <arguments>`, then collects so the board shows the change at once.
+    // Every caller above has checked each argument: fixed words and tokens only.
+    private func change(_ arguments: [String]) {
         let workDir = resources
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", "-m", "deskboard", "snooze"] + arguments
+            process.arguments = ["python3", "-m", "deskboard"] + arguments
             process.currentDirectoryURL = workDir
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"

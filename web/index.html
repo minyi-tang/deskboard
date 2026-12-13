@@ -158,6 +158,17 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .back { margin-left: auto; padding-top: 12px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 .back button { height: auto; padding: 0; margin-left: 8px; border-radius: 4px; background: none; color: var(--text-2); font: 500 13px/18px var(--sans); }
 .back button:hover { background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+/* What you already acted on (state.inProgress): quiet rows at the bottom of the panel, under the queue and its closing
+   line. They are the first to give way when the panel is full; the head with its count always stays, so nothing in
+   someone else's hands is out of sight. */
+.moving { margin-top: auto; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(var(--edge),0.16); }
+.foot + .moving { margin-top: 8px; }
+.moving-head { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-3); }
+.moving-head .n { font-weight: 400; }
+.mv { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.mv .name { color: var(--text-2); }
+.mv .time { white-space: nowrap; }
+.mv[hidden] { display: none; }
 /* Set an item aside: a small bar that shows only while the pointer or the keyboard is on the item.
    It sits in the gap above the item's text, at the right, so it covers nothing and moves nothing. */
 .featured, .need { position: relative; }
@@ -332,18 +343,21 @@ function fillBrief(el, scrolled) {
   box.classList.toggle('dim', b.status !== 'ok');
   box.scrollTop = scrolled;
 }
-// Fit the panel: last-touched lines give way first (fitTouched). Then rows are hidden from the bottom until the
-// panel fits, and counted with the rest: a row is never cut. The row whose brief is open stays.
+// Fit the panel: in-progress rows give way first (fitMoving), then last-touched lines (fitTouched). Then rows are
+// hidden from the bottom until the panel fits, and counted with the rest: a row is never cut. The row whose brief is open stays.
 function fitNeeds() {
   const el = document.getElementById('needs'), more = el.querySelector('.more');
   if (!more || !state) return;
   const rows = [...el.querySelectorAll('.need')];
   for (const r of rows) r.hidden = false;
+  fitMoving();
   fitTouched();
   const spare = rows.filter((r) => !r.querySelector('.brief'));
   const say = () => { const left = (state.needsYou || []).length - 1 - rows.filter((r) => !r.hidden).length; more.hidden = left <= 0; more.textContent = left + ' more after these.'; };
   say();
   while (el.scrollHeight > el.clientHeight + 1 && spare.length) { spare.pop().hidden = true; say(); }
+  // A hidden row of the queue can leave room that no other row of it fits in: in-progress rows take it back.
+  for (const r of el.querySelectorAll('.mv[hidden]')) { r.hidden = false; if (el.scrollHeight > el.clientHeight + 1) { r.hidden = true; break; } }
 }
 function askBrief(id) {
   if (!safeBrief(id) || !state) return;
@@ -387,16 +401,43 @@ function backLine() {
   return hidden ? '<div class="back">' + hidden + ' set aside' + (shell() ? '<button data-restore title="Show everything you set aside again">Bring back</button>' : '') + '</div>' : '';
 }
 
+// The journal: what the user did about an item. The board (not the page) moves an item out of the queue once its own
+// button was used: the page only says which item, by the id and mark the state gave it, and the shell checks both again.
+// state.inProgress is a list while the journal is on. Without the shell there is nobody to tell.
+const journalOn = () => !!(shell() && state && Array.isArray(state.inProgress));
+const actAttr = (n) => (journalOn() && safeToken(n.id) && safeToken(n.mark) ? ' data-item="' + n.id + '" data-mark="' + n.mark + '"' : '');
+// A finished session that was opened leaves Ready to review, by the key the state gave that finish.
+const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || target('', s.session)) ? ' data-looked="' + s.key + '"' : '');
+const MOVING_ROWS = 4;
+// The rows under the queue for what the user already acted on, or '' when there is nothing.
+function movingBlock(list, now) {
+  if (!list.length) return '';
+  const since = (n) => (typeof n.since === 'number' && isFinite(n.since) ? 'opened ' + mins(Math.max(0, now - n.since)) + ' ago' : '');
+  // A row that opens nothing names nothing: only a click that opened the item is worth telling the shell about.
+  const row = (n, t) => '<div class="mv"' + linkAttr(t) + (t ? actAttr(n) : '') + '><span class="name one-line">' + esc(n.title) + '</span><span class="time">' + since(n) + '</span></div>';
+  return '<div class="moving"><div class="moving-head"><span>In progress</span> <span class="n">' + list.length + '</span></div>'
+    + list.slice(0, MOVING_ROWS).map((n) => row(n, target(n.url, n.session))).join('') + '</div>';
+}
+// In-progress rows are extra: they give way, from the bottom up, before anything else in the panel does.
+function fitMoving() {
+  const el = document.getElementById('needs'), rows = [...el.querySelectorAll('.mv')];
+  for (const r of rows) r.hidden = false;
+  for (let i = rows.length - 1; i >= 0 && el.scrollHeight > el.clientHeight + 1; i--) rows[i].hidden = true;
+}
+
 function renderNeeds(items, now) {
   const el = document.getElementById('needs');
+  const moving = state && Array.isArray(state.inProgress) ? state.inProgress.filter((n) => n && typeof n === 'object') : [];
   const was = el.querySelector('.brief[data-for="' + openBrief + '"]');
   const scrolled = was ? was.scrollTop : 0;
   let html = '<div class="head"><h2>Needs you</h2><span class="sub">' + (items.length ? 'Most urgent first' : '') + '</span></div>';
   if (!items.length) {
     const back = backLine();
-    el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">'
-      + (back ? 'What is left is set aside until later, or until it changes.' : 'Agents, pull requests and connected inboxes are all quiet.') + '</div></div></div>'
-      + (back ? '<div class="foot">' + back + '</div>' : '');
+    const left = moving.length && back ? 'What is left is in progress or set aside.' : moving.length ? 'What you opened is in progress below, until it is done or comes back.'
+      : back ? 'What is left is set aside until later, or until it changes.' : 'Agents, pull requests and connected inboxes are all quiet.';
+    el.innerHTML = html + '<div class="featured"><div><div class="title">Nothing needs you right now.</div><div class="detail">' + left + '</div></div></div>'
+      + (back ? '<div class="foot">' + back + '</div>' : '') + movingBlock(moving, now);
+    fitMoving();
     return;
   }
   const first = items[0];
@@ -406,16 +447,16 @@ function renderNeeds(items, now) {
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured' + (isGoing(first) ? ' going' : '') + '"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + '</div>'
-    + (target(first.url, first.session) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
+    + (target(first.url, first.session) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
     + briefBox(first) + asideBar(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     const last = touched(n);
     html += '<div class="need' + (isGoing(n) ? ' going' : '') + '"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + '</div>'
-      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
+      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
   }
-  html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>';
+  html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>' + movingBlock(moving, now);
   el.innerHTML = html;
   el.querySelectorAll('.touched').forEach((node, i) => { node.textContent = lines[i]; node.title = lines[i]; });
   fillBrief(el, scrolled);
@@ -468,9 +509,9 @@ function renderAgents(a, now) {
     'No agents are running.');
 
   const done = lane('done', 'Ready to review', () => CHECK, a.done, 6,
-    (s) => '<div class="card"' + sessionAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
+    (s) => '<div class="card"' + sessionAttr(s) + lookAttr(s) + '><span class="serif two-lines">' + esc(s.title) + '</span>' + (s.note ? '<span class="what two-lines">' + esc(s.note) + '</span>' : '')
       + '<span class="where">' + esc(where(s)) + ', finished ' + clock(s.finishedAt) + '</span></div>',
-    (s) => '<div class="row"' + sessionAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
+    (s) => '<div class="row"' + sessionAttr(s) + lookAttr(s) + '><div><div class="name one-line">' + esc(s.title) + '</div><div class="where one-line">' + esc(s.note ? (s.tool || 'Agent') + ': ' + s.note : where(s)) + '</div></div><span class="time">' + clock(s.finishedAt) + '</span></div>',
     'Nothing finished in the last few hours.');
 
   el.innerHTML = head + '<div class="lanes">' + waiting + running + done + '</div>';
@@ -736,6 +777,21 @@ document.addEventListener('click', (e) => {
   going.set(id, Date.now());
   bar.parentNode.classList.add('going');
 });
+// An item's own button was used, or a finished session was opened: the shell notes it in the journal and collects
+// again, so the item steps down or the session leaves its lane. Opening the link itself is the listeners' above.
+function used(t) {
+  const bridge = shell(), act = t.closest('[data-item]'), look = t.closest('[data-looked]');
+  if (!bridge) return;
+  if (act && safeToken(act.dataset.item) && safeToken(act.dataset.mark)) {
+    bridge.postMessage({ acted: { id: act.dataset.item, mark: act.dataset.mark } });
+    const row = act.closest('.featured, .need');
+    if (row) { going.set(act.dataset.item, Date.now()); row.classList.add('going'); }
+  }
+  if (look && safeToken(look.dataset.looked)) { bridge.postMessage({ looked: look.dataset.looked }); look.classList.add('going'); }
+}
+document.addEventListener('click', (e) => { if (e.target.closest) used(e.target); });
+// Enter on a button is a click already; on a row that is a link it is not.
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-item], [data-looked]') && !e.target.matches('button')) used(e.target); });
 // The warnings list closes on a click anywhere else, or on Escape.
 document.addEventListener('click', (e) => { const w = document.getElementById('warnings'); if (!w.contains(e.target)) w.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('warnings').open = false; });

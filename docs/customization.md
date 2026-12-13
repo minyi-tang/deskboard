@@ -285,6 +285,20 @@ The file names the app by its full path. If you move `Deskboard.app`, the tick i
 
 This is not a `config.toml` setting, because the file above is the whole state.
 
+### `[journal]`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Keep a line for every Needs you item in a file for the day, and let an item you opened step down to "In progress" |
+| `git` | `true` | Keep the folder's history in a local git repository. Nothing is ever pushed |
+| `back_after_minutes` | `30` | How long an item you opened stays out of Needs you while its source still lists it, from 1 minute to 1440 (a day) |
+
+When you use an item's button in Needs you (Open or Review, for instance), the board takes that as "I am on it": the item moves under the queue, to "In progress", and the headline stops counting it. It is done, and gone, when its source no longer lists it: the pull request was reviewed, the mail was answered, the agent got its answer. If it is still listed after `back_after_minutes`, it comes back to Needs you, and it comes back at once when it changes. A finished session you open leaves Ready to review the same way.
+
+The file is `journal/<day>.md` in the support folder (`~/Library/Application Support/Deskboard/`), one line per item: `- [ ]` needs you, `- [>]` in progress, `- [x]` done. `python3 -m deskboard journal show` prints today's. The lines hold item titles, which can be mail subjects, so only your user account can read the folder. The board writes the file; a line you add yourself is not kept, and a box you tick by hand is unticked again while the item is still listed.
+
+The folder is its own git repository, so `git log` there shows what changed and when. Deskboard commits to it and does nothing else: it adds no remote and never pushes, and the commits carry the name "Deskboard", not yours. `git = false` keeps the files without the history. `enabled = false` switches all of it off and leaves the files where they are; the board is then as it was before, and nothing steps down.
+
 ## What is not configurable yet
 
 Panel size, and colours beyond the themes and the accent. See ROADMAP.md.

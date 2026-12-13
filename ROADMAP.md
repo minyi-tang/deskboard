@@ -19,7 +19,7 @@ Milestones 1 to 5 are mostly done as well; the struck-through items below are me
 - Slack and Microsoft Teams.
 - A signed, downloadable build, and a license.
 
-Milestone 6, Hand off, comes next and has not been started.
+Milestone 6, Hand off, is under way: its first item is merged and the other two have not been started.
 
 ## Milestone 1: Never miss a waiting agent
 
@@ -72,7 +72,7 @@ Knowing that something needs you is half of it. The other half is remembering wh
 
 The board works out what needs you afresh on every refresh and forgets what you did about it. This milestone lets an item you have dealt with step down, lets you give an item to an agent after reading what it will be told, and brings the result back for you to confirm.
 
-- **Keep each item's state in a day file.** One line per item in a plain file for the day, kept in a local git folder: needs you, handed off, or done. An item you have acted on moves below Needs you, and comes back if it is still waiting.
+- ~~**Keep each item's state in a day file.** One line per item in a plain file for the day, kept in a local git folder: needs you, handed off, or done. An item you have acted on moves below Needs you, and comes back if it is still waiting.~~ Done. See "The journal" in [docs/architecture.md](docs/architecture.md); `[journal]` in `config.toml` switches it off.
 - **Hand off an item to an agent.** A sheet on the board shows the agent, the folder and the prompt, which you can edit, before anything starts. The item then shows what its session is doing.
 - **Bring the result back, and post it after you confirm.** The agent writes its result to a file, the item returns to Needs you with a draft, and nothing is posted until you have confirmed the exact text. GitHub first. When this lands, the first line under "Not planned" changes with it: the rule becomes that nothing leaves your Mac until you confirm it.
 
