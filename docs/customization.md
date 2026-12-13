@@ -192,14 +192,16 @@ draws GitHub, Today and Can wait across the top, Agents under them, and Needs yo
 
 #### Themes
 
-`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each. On `ivory`, text in the accent colour is drawn darker than the accent itself, so it stays readable on white.
+`theme` picks the colours behind and around the panels. Text sizes, spacing and the layout are the same in all of them, and `accent` works with each.
+
+`ivory` also changes a few things beyond the background. It sets headings and titles in Newsreader instead of Source Serif 4. Its main button is ink rather than the accent colour. Text in the accent colour is drawn darker than the accent itself, so it stays readable on the light background. If you leave `accent` at its default, ivory uses a deeper orange, `#C2603C`.
 
 | Theme | Look |
 |---|---|
 | `slate` | The default: dark grey-blue glass |
 | `graphite` | Neutral dark grey, with no blue in it |
 | `midnight` | Near-black blue, for more contrast in a bright room |
-| `ivory` | Light: warm white with white panels and Claude's orange |
+| `ivory` | Light: warm paper with off-white sheets, ink text and Claude's orange |
 
 ```toml
 [board]
@@ -210,7 +212,7 @@ A name that is not in the table is ignored with a warning, and `slate` is used.
 
 #### Fonts
 
-By default the board uses Source Serif 4 and DM Sans. To use fonts of your own, point `sans_font` and `serif_font` at font files on your Mac (`.ttf`, `.otf`, `.woff` or `.woff2`, up to 8 MB; a variable font gives every weight from one file):
+By default the board uses Source Serif 4 (Newsreader on the `ivory` theme) and DM Sans. To use fonts of your own, point `sans_font` and `serif_font` at font files on your Mac (`.ttf`, `.otf`, `.woff` or `.woff2`, up to 8 MB; a variable font gives every weight from one file):
 
 ```toml
 [board]

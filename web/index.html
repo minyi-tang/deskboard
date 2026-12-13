@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Deskboard</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=Newsreader:opsz,wght@6..72,400&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
 <style>
 :root {
   --bg: #1B2330;
@@ -39,30 +39,37 @@
   --glass: 190,208,240; --edge: 176,200,240; --shade: 0,2,8;
   --glow-1: #3D5C8E; --glow-2: #263F6B; --pop: rgba(20,27,40,0.92); --off: #6F7A8C;
 }
-/* "ivory" is the one light theme: Claude's warm white and orange, with white panels in place of glass.
-   It also needs the few rules below, because the glass, the buttons and the glows were drawn for a dark background. */
+/* "ivory" is the one light theme, in the colours and type of Claude's paper: a warm paper ground with a fine
+   grain, off-white sheets in place of glass, ink text, clay orange, and Newsreader for the serif. It also needs the
+   few rules below, because the glass, the buttons and the glows were drawn for a dark background. */
 :root[data-theme="ivory"] {
-  --bg: #FAF9F5; --text: #141413; --text-2: #3D3D3A; --text-3: #6B6A65; --text-4: #8A8984;
-  --accent-text: #B05030;
-  --glass: 20,20,19; --edge: 20,20,19; --shade: 60,45,25;
-  --pop: rgba(255,255,255,0.97); --soft: #4D4C48; --off: #C2BFB6; --line: rgba(20,20,19,0.09);
-  --underline: rgba(20,20,19,0.35);
+  --bg: #F4EFE6; --text: #24221F; --text-2: #4A4640; --text-3: #6E685F; --text-4: #8E877C;
+  --accent: #C2603C; --accent-text: #A84E2C;
+  --glass: 36,34,31; --edge: 36,34,31; --shade: 60,44,24;
+  --pop: rgba(253,251,247,0.98); --soft: #4A4640; --off: #CFC7B9; --line: rgba(36,34,31,0.13);
+  --underline: rgba(36,34,31,0.35);
+  --serif: 'Deskboard Serif', 'Anthropic Serif', 'Newsreader', Georgia, 'Songti SC', 'Times New Roman', serif;
 }
-:root[data-theme="ivory"] body { color-scheme: light; }
+:root[data-theme="ivory"] body { color-scheme: light; -webkit-font-smoothing: antialiased;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.32 0 0 0 0 0.26 0 0 0 0 0.18 0 0 0 0.075 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 70% 75% at 30% 22%, #FAF7F0 0%, rgba(250,247,240,0) 70%),
+    radial-gradient(ellipse 90% 90% at 50% 50%, #F4EFE6 55%, #ECE4D5 100%); }
 :root[data-theme="ivory"] .glow { display: none; }
-:root[data-theme="ivory"] section { background: #FFFFFF; border-color: rgba(20,20,19,0.08); -webkit-backdrop-filter: none; backdrop-filter: none;
-  box-shadow: 0 1px 2px rgba(60,45,25,0.05), 0 8px 24px rgba(60,45,25,0.05); }
-:root[data-theme="ivory"] section.primary { border-color: rgba(20,20,19,0.10); box-shadow: 0 1px 2px rgba(60,45,25,0.06), 0 12px 32px rgba(60,45,25,0.08); }
-:root[data-theme="ivory"] section.quiet { background: transparent; border-color: rgba(20,20,19,0.10); box-shadow: none; }
-:root[data-theme="ivory"] button { background: #F0EEE6; }
-:root[data-theme="ivory"] button:hover { background: #E7E4DA; }
-/* White text on the deeper orange: the plain accent is too light behind white text. */
-:root[data-theme="ivory"] button.go { background: var(--accent-text); color: #FFFFFF; }
-:root[data-theme="ivory"] button.go:hover { background: color-mix(in srgb, var(--accent-text) 88%, black); }
+:root[data-theme="ivory"] section, :root[data-theme="ivory"] section.primary, :root[data-theme="ivory"] section.quiet {
+  background: #FDFBF7; border-color: rgba(36,34,31,0.085); -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 1px 2px rgba(36,34,31,0.06), 0 12px 32px rgba(60,44,24,0.09); }
+:root[data-theme="ivory"] h1, :root[data-theme="ivory"] .featured .title { letter-spacing: -0.018em; }
+:root[data-theme="ivory"] .serif { font-weight: 400; letter-spacing: -0.006em; }
+:root[data-theme="ivory"] button { background: rgba(36,34,31,0.06); }
+:root[data-theme="ivory"] button:hover { background: rgba(36,34,31,0.1); }
+/* The main button is ink, as on Claude's paper; orange stays on the labels and dots that mean "waiting on you". */
+:root[data-theme="ivory"] button.go { background: var(--text); color: #F8F4EC; }
+:root[data-theme="ivory"] button.go:hover { background: #3A3733; }
 :root[data-theme="ivory"] button.ask, :root[data-theme="ivory"] .back button, :root[data-theme="ivory"] .aside button { background: none; }
-:root[data-theme="ivory"] .aside button:hover { background: #F0EEE6; }
-:root[data-theme="ivory"] .now, :root[data-theme="ivory"] .brief { background: #F5F3EC; }
-:root[data-theme="ivory"] .bar { background: #E6E2D8; }
+:root[data-theme="ivory"] .aside button:hover { background: rgba(36,34,31,0.06); }
+:root[data-theme="ivory"] .now, :root[data-theme="ivory"] .brief { background: rgba(36,34,31,0.04); }
+:root[data-theme="ivory"] .bar { background: rgba(36,34,31,0.1); }
+:root[data-theme="ivory"] .bar i { background: #D2A04A; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
