@@ -359,15 +359,17 @@ let state = null;
 // Everything from the state file is untrusted text (session titles, PR titles, mail subjects).
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
-// A session id is all the page ever names; the shell checks it again and builds the link to the session itself.
+// A session id and the name of its app are all the page ever names; the shell checks both again and builds the link to the session itself.
 const safeSession = (id) => (typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : '');
+// The desktop app a session opens in. The shell builds a different link for each, so a session with no known app is not one to open.
+const safeApp = (app) => (app === 'claude' || app === 'copilot' ? app : '');
 // Where a click goes: the session when there is one to open, else the https link, else nowhere.
-const target = (url, session) => (safeSession(session) ? ' data-session="' + safeSession(session) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
+const target = (url, session, app) => (safeSession(session) && safeApp(app) ? ' data-session="' + safeSession(session) + '" data-app="' + safeApp(app) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
 const linkAttr = (t) => (t ? t + ' tabindex="0" role="link"' : '');
 const urlAttr = (u) => linkAttr(target(u));
 // A waiting session opens the session, where the answer goes. The others keep their pull request link when they have one.
-const waitAttr = (s) => linkAttr(target(s.url, s.session));
-const sessionAttr = (s) => linkAttr(target(s.url) || target('', s.session));
+const waitAttr = (s) => linkAttr(target(s.url, s.session, s.app));
+const sessionAttr = (s) => linkAttr(target(s.url) || target('', s.session, s.app));
 const mins = (sec) => { const m = Math.max(1, Math.floor(sec / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const days = (ts) => { const d = Math.floor((Date.now() / 1000 - ts) / 86400); return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day' : ' days') : Math.floor(d / 7) + ' weeks'; };
@@ -474,7 +476,7 @@ function backLine() {
 const journalOn = () => !!(shell() && state && Array.isArray(state.inProgress));
 const actAttr = (n) => (journalOn() && safeToken(n.id) && safeToken(n.mark) ? ' data-item="' + n.id + '" data-mark="' + n.mark + '"' : '');
 // A finished session that was opened leaves Ready to review, by the key the state gave that finish.
-const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || target('', s.session)) ? ' data-looked="' + s.key + '"' : '');
+const lookAttr = (s) => (journalOn() && safeToken(s.key) && (target(s.url) || target('', s.session, s.app)) ? ' data-looked="' + s.key + '"' : '');
 const MOVING_ROWS = 4;
 // The rows under the queue for what the user already acted on, or '' when there is nothing.
 function movingBlock(list, now) {
@@ -483,7 +485,7 @@ function movingBlock(list, now) {
   // A row that opens nothing names nothing: only a click that opened the item is worth telling the shell about.
   const row = (n, t) => '<div class="mv"' + linkAttr(t) + (t ? actAttr(n) : '') + '><span class="name one-line">' + esc(n.title) + '</span><span class="time">' + since(n) + '</span></div>';
   return '<div class="moving"><div class="moving-head"><span>In progress</span> <span class="n">' + list.length + '</span></div>'
-    + list.slice(0, MOVING_ROWS).map((n) => row(n, target(n.url, n.session))).join('') + '</div>';
+    + list.slice(0, MOVING_ROWS).map((n) => row(n, target(n.url, n.session, n.app))).join('') + '</div>';
 }
 // In-progress rows are extra: they give way, from the bottom up, before anything else in the panel does.
 function fitMoving() {
@@ -514,14 +516,14 @@ function renderNeeds(items, now) {
   const touched = (n) => { const line = touchedLine(n, now); if (line) lines.push(line); return line ? '<div class="touched one-line"></div>' : ''; };
   html += '<div class="featured' + (isGoing(first) ? ' going' : '') + '"><div><div class="label' + (first.blocking ? ' blocking' : '') + '">' + (first.source === 'agent' ? BOT : '') + esc(name) + (first.blocking ? ', waiting on you' : '') + '</div>'
     + '<div class="title">' + esc(first.title) + '</div><div class="detail">' + esc(first.detail) + '</div>' + touched(first) + '</div>'
-    + (target(first.url, first.session) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
+    + (target(first.url, first.session, first.app) || askButton(first) ? '<div class="acts">' + (target(first.url, first.session, first.app) ? '<button class="' + (first.blocking ? 'go' : '') + '"' + target(first.url, first.session, first.app) + actAttr(first) + '>' + esc(first.action || 'Open') + '</button>' : '') + askButton(first) + '</div>' : '')
     + briefBox(first) + asideBar(first) + '</div>';
   const cap = 5;
   for (const n of items.slice(1, cap)) {
     const last = touched(n);
     html += '<div class="need' + (isGoing(n) ? ' going' : '') + '"><span class="src' + (n.blocking ? ' blocking' : '') + '">' + (n.source === 'agent' ? BOT : '') + esc(SOURCE_NAMES[n.source] || 'Other') + '</span>'
       + '<div><div class="serif two-lines">' + esc(n.title) + '</div><div class="detail ' + (last ? 'one-line' : 'two-lines') + '">' + esc(n.detail) + '</div>' + last + '</div>'
-      + '<div class="acts">' + (target(n.url, n.session) ? '<button' + target(n.url, n.session) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
+      + '<div class="acts">' + (target(n.url, n.session, n.app) ? '<button' + target(n.url, n.session, n.app) + actAttr(n) + '>' + esc(n.action || 'Open') + '</button>' : '') + askButton(n) + '</div>' + briefBox(n) + asideBar(n) + '</div>';
   }
   html += '<div class="foot"><div class="more"' + (items.length > cap ? '' : ' hidden') + '>' + Math.max(0, items.length - cap) + ' more after these.</div>' + backLine() + '</div>' + movingBlock(moving, now);
   el.innerHTML = html;
@@ -836,11 +838,11 @@ function open(url) {
   if (bridge) bridge.postMessage({ open: url }); else window.open(url, '_blank', 'noopener');
 }
 // Only the Mac shell can open a session; in a plain browser the click does nothing.
-function openSession(id) {
+function openSession(id, app) {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deskboard;
-  if (bridge && safeSession(id)) bridge.postMessage({ openSession: id });
+  if (bridge && safeSession(id) && safeApp(app)) bridge.postMessage({ openSession: id, app: app });
 }
-const follow = (t) => (t.dataset.session ? openSession(t.dataset.session) : open(t.dataset.url));
+const follow = (t) => (t.dataset.session ? openSession(t.dataset.session, t.dataset.app) : open(t.dataset.url));
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-url], [data-session]'); if (t) follow(t); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-url], [data-session]')) follow(e.target); });
 document.getElementById('note-dismiss').addEventListener('click', () => {

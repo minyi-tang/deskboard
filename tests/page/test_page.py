@@ -41,10 +41,26 @@ def named(state, key):
     return []
 
 
+def openers(state):
+    """Every session the state says can be opened, with its app, at any depth."""
+    if isinstance(state, dict):
+        pair = (state.get("session"), state.get("app"))
+        here = [pair] if all(isinstance(part, str) for part in pair) else []
+        return here + [x for v in state.values() for x in openers(v)]
+    if isinstance(state, list):
+        return [x for v in state for x in openers(v)]
+    return []
+
+
+def sessions_sent(page_board):
+    """The sessions the page asked the shell to open, each with the app it named."""
+    return list(zip(page_board.messages("openSession"), page_board.messages("app")))
+
+
 def on_screen(seen):
     """What a person could see or click. A hidden panel may keep what it last drew."""
     panels = {name: panel for name, panel in seen["panels"].items() if panel["shown"]}
-    return dict(seen, panels=panels, urls=None, sessions=None)
+    return dict(seen, panels=panels, urls=None, sessions=None, apps=None)
 
 
 def assert_no_markup_got_through(seen, before):
@@ -59,6 +75,9 @@ def assert_links_are_safe(seen, state):
     assert all(SESSION_ID.fullmatch(session) for session in seen["sessions"])
     assert set(seen["urls"]) <= set(named(state, "url"))
     assert set(seen["sessions"]) <= set(named(state, "session"))
+    # A session is never drawn as a link without the app the state gave it.
+    assert set(seen["apps"]) <= {"claude", "copilot"}
+    assert set(zip(seen["sessions"], seen["apps"])) <= set(openers(state))
 
 
 def assert_panels_are_drawn(seen, state):
@@ -202,6 +221,39 @@ def test_the_page_holds_when_the_pipeline_lets_anything_through(name, link, buil
             assert_panels_are_drawn(seen, state)
 
 
+def test_a_copilot_session_is_sent_to_the_copilot_app(built, page_board):
+    state = built["copilot_only"]
+    (waiting,), (running,), (done,) = (state["agents"][lane] for lane in LANES)
+    assert all(s["session"] and s["app"] == "copilot" for s in (waiting, running, done))
+    page_board.render(state)
+    # From the queue, and from each lane of the Agents panel.
+    page_board.page.click("#needs button")
+    for lane in LANES:
+        page_board.page.click("#agents .%s .card" % lane)
+    wanted = [waiting["session"], waiting["session"], running["session"], done["session"]]
+    assert sessions_sent(page_board) == [(session, "copilot") for session in wanted]
+    assert page_board.messages("open") == []
+
+
+@pytest.mark.parametrize("app", [None, "", "Claude", "vscode", "claude://resume", 7, ["copilot"]])
+def test_a_session_with_no_app_the_shell_knows_is_not_opened_as_a_session(app, built, page_board):
+    # The id does not say whose it is, so without a known app the page falls back to the link.
+    state = copy.deepcopy(built["roomy"])
+    waiting = state["agents"]["waiting"][0]
+    assert waiting["session"] and waiting["url"]
+    for item in state["needsYou"] + [s for lane in LANES for s in state["agents"][lane]]:
+        item["app"] = app
+    # A session with nothing else to open is then not a link at all.
+    for session in state["agents"]["running"] + state["agents"]["done"]:
+        session["url"] = None
+    page_board.render(state)
+    page_board.page.evaluate(CLICK_EVERYTHING)
+    seen = page_board.look()
+    assert seen["sessions"] == [] and page_board.messages("openSession") == []
+    assert waiting["url"] in page_board.messages("open")
+    assert_links_are_safe(seen, state)
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_a_click_only_opens_what_the_state_named(name, built, page_board):
     state = built[name]
@@ -212,6 +264,9 @@ def test_a_click_only_opens_what_the_state_named(name, built, page_board):
     assert len(opened) + len(sessions) == len(seen["urls"]) + len(seen["sessions"])
     assert set(opened) <= set(named(state, "url"))
     assert set(sessions) <= set(named(state, "session"))
+    # Every session goes to the shell with its own app, and only one of the two it knows.
+    assert len(page_board.messages("app")) == len(sessions)
+    assert set(sessions_sent(page_board)) <= set(openers(state))
     assert all(url.startswith("https://") for url in opened)
 
 
@@ -221,7 +276,7 @@ def test_a_waiting_session_opens_the_session_and_the_keyboard_works_too(built, p
     assert waiting["session"] and waiting["url"]
     page_board.render(state)
     page_board.page.click("#needs button")
-    assert page_board.messages("openSession") == [waiting["session"]]
+    assert sessions_sent(page_board) == [(waiting["session"], "claude")]
     assert page_board.messages("open") == []
     page_board.page.focus("#canwait [data-url]")
     page_board.page.keyboard.press("Enter")

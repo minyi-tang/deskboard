@@ -77,16 +77,24 @@ def test_pending_question_means_waiting_and_shows_the_question(copilot, settings
     assert (s["tool"], s["repo"], s["title"], s["id"]) == ("Copilot", "app", "Set up storage", "s1")
 
 
-def test_a_copilot_id_is_never_offered_to_the_claude_app(copilot, settings):
-    # Copilot names its session folders with UUIDs, the shape the shell opens in Claude.
-    folder = write_copilot(
-        copilot,
-        "0f8fad5b-d9cb-469f-a165-70867728950e",
-        [prompt(NOW - 900), start(NOW - 600, "c1", "ask_user", question="Which?")],
-        WORKSPACE,
+def test_a_copilot_session_is_opened_in_the_copilot_app_never_in_claude(copilot, settings):
+    # Copilot names its session folders with UUIDs, the shape the shell opens in Claude,
+    # so the app the session names is all that tells the two apart.
+    good = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    events = [prompt(NOW - 900), start(NOW - 600, "c1", "ask_user", question="Which?")]
+    sessions = settings["sources"]["copilot_sessions"]
+    named = cp.parse_session(write_copilot(copilot, good, events, WORKSPACE), NOW, sessions)
+    assert (named["status"], named["session"], named["app"]) == ("waiting", good, "copilot")
+    # A session in the cloud is an agent task, which that link does not resume: its task page opens.
+    task = "https://github.com/me/app/tasks/1"
+    cloud = [event(NOW - 950, "session.info", infoType="remote", url=task)] + events
+    remote = cp.parse_session(write_copilot(copilot, good, cloud, WORKSPACE), NOW, sessions)
+    assert (remote["session"], remote["app"], remote["url"]) == (None, "copilot", task)
+    # A folder name is not something to trust: any other shape gets no session to open.
+    other = cp.parse_session(
+        write_copilot(copilot, "notes; open -a x", events, WORKSPACE), NOW, sessions
     )
-    s = cp.parse_session(folder, NOW, settings["sources"]["copilot_sessions"])
-    assert (s["status"], s["session"]) == ("waiting", None)
+    assert (other["id"], other["session"]) == ("notes; open -a x", None)
 
 
 def test_pending_plan_approval_means_waiting(copilot, settings):

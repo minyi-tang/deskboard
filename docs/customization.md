@@ -245,7 +245,7 @@ notify = true
 notify_after_minutes = 30
 ```
 
-macOS asks once whether Deskboard may send notifications, at the first refresh after you turn this on. From then on, a session that has been in Waiting on you for `notify_after_minutes` gets one notification. Clicking it opens the session in the Claude app, or its pull request when the session cannot be opened; a Copilot session with no pull request opens nothing.
+macOS asks once whether Deskboard may send notifications, at the first refresh after you turn this on. From then on, a session that has been in Waiting on you for `notify_after_minutes` gets one notification. Clicking it opens the session in its own app, the Claude app or the GitHub Copilot app, or its pull request when the session cannot be opened.
 
 It is built to stay quiet:
 
