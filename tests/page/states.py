@@ -14,7 +14,7 @@ import json
 import os
 from unittest import mock
 
-from deskboard import board, config, journal, snooze
+from deskboard import board, config, handoff, journal, snooze
 from deskboard.agent import note as agent_note
 from deskboard.agent import triage as agent_triage
 from deskboard.sources import github
@@ -139,6 +139,7 @@ def build(
     snoozed=(),
     opened=0,
     looked=0,
+    handed=(),
 ):
     """Run the real pipeline over made-up inputs, in the new folder ``root``.
 
@@ -149,7 +150,10 @@ def build(
     user's todo.md. ``note`` is yesterday evening's facts and the agent's raw
     wording for them, as ``(facts, wording)``. ``opened`` is how many items,
     from the top of Needs you, the user has just used the button of, and
-    ``looked`` how many finished sessions they have just opened.
+    ``looked`` how many finished sessions they have just opened. ``handed`` are
+    the items the user has just handed to Claude Code, each as ``(title, n,
+    closed)``: the end of the item's title, the number of the session it was
+    started as, and whether its terminal has been closed since.
     """
     projects, sessions, support = (
         os.path.join(str(root), name) for name in ("projects", "copilot", "support")
@@ -181,6 +185,20 @@ def build(
         snooze.add(support, item_id, mark, choice, NOW)
 
     settings = copy.deepcopy(overrides or {})
+    if handed:
+        # Where the repositories are checked out, and a file that stands for Claude Code.
+        # Nothing runs it: the terminal that would is never opened.
+        checkouts = []
+        for repo in ("app", "api", "site"):
+            checkouts.append(os.path.join(str(root), "code", repo))
+            os.makedirs(os.path.join(checkouts[-1], ".git"))
+            with open(os.path.join(checkouts[-1], ".git", "config"), "w") as f:
+                f.write('[remote "origin"]\n\turl = git@github.com:me/%s.git\n' % repo)
+        stand_in = os.path.join(str(root), "claude")
+        with open(stand_in, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(stand_in, 0o755)
+        settings.setdefault("handoff", {}).update(folders=checkouts, bin=stand_in)
     sources = settings.setdefault("sources", {})
     sources.setdefault("claude_sessions", {})["projects_dir"] = projects
     sources.setdefault("copilot_sessions", {})["sessions_dir"] = sessions
@@ -210,7 +228,25 @@ def build(
                 journal.looked(
                     support, session["key"], session["title"], NOW, cfg["journal"]["git"]
                 )
-            if opened or looked:
+            for title, n, closed in handed:
+                item = next(i for i in state["needsYou"] if i["title"].endswith(title))
+                listed = state["needsYou"]
+                plan = handoff.plan(item["id"], cfg, lambda: listed, NOW)
+                done = handoff.start(
+                    item["id"],
+                    plan["prompt"],
+                    cfg,
+                    lambda: listed,
+                    NOW,
+                    lambda path, app: None,
+                    lambda: session_id(n),
+                )
+                assert done["status"] == "ok", done
+                if closed:
+                    ended = session_id(n) + handoff.ENDED
+                    with open(os.path.join(handoff.folder_of(support), ended), "w"):
+                        pass
+            if opened or looked or handed:
                 state = board.build_state(cfg, warnings, now=NOW)
     # The shell hands the page JSON, so that is what the tests hand it too.
     return json.loads(json.dumps(state))
@@ -507,6 +543,40 @@ def busy_in_progress(root):
     return busy(root, opened=6)
 
 
+def handed_off(root):
+    """Four pull requests were handed to Claude Code: one is being worked on, one waits on the
+    user, one is finished, and the terminal of the last was closed before it was."""
+    return build(
+        root,
+        claude=[
+            claude("running", 41, "Why the price cache fails", "api", "Read the failing run"),
+            claude("waiting", 42, "Changes to the login", "app", "Keep the old cookie name?"),
+            claude(
+                "done",
+                43,
+                "Review of the docs",
+                "site",
+                "The review is written. Two things to ask.",
+            ),
+            claude("done", 2, "Bump the version", text="Version bumped."),
+        ],
+        gh=answer(
+            mine=[
+                pull("Add a price cache", "api", 3, checks="FAILURE"),
+                pull("Speed up login", "app", 4, review="CHANGES_REQUESTED"),
+                pull("Fix the flaky test", "app", 6, checks="FAILURE"),
+            ],
+            review=[pull("Tidy the docs", "site", 5), pull("Bump the parser", "api", 8)],
+        ),
+        handed=[
+            ("Add a price cache", 41, False),
+            ("Speed up login", 42, False),
+            ("Tidy the docs", 43, False),
+            ("Fix the flaky test", 44, True),
+        ],
+    )
+
+
 def hostile(root, per_lane, **did):
     """Markup in every string a session, GitHub, the agent or the config file can supply."""
     lanes = ("waiting", "running", "done")
@@ -566,6 +636,7 @@ SCENARIOS = {
         some_in_progress,
         all_in_progress,
         busy_in_progress,
+        handed_off,
         hostile_cards,
         hostile_rows,
     )

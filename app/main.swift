@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var loadedFonts = ""
     // The items a brief is being made for, so a second click does not start a second agent.
     private var briefing = Set<String>()
+    // Whether a hand-off is being started, so a second click does not open a second terminal.
+    private var handingOff = false
     // Seconds between runs. The defaults match deskboard/config.py; each collect may change them.
     private var refreshEvery: TimeInterval = 20
     private var triageEvery: TimeInterval = 30 * 60
@@ -394,6 +396,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if body["bringBack"] as? Bool == true { change(["snooze", "clear"]) }
         if let item = body["acted"] as? [String: Any] { acted(item) }
         if let key = body["looked"] as? String { looked(key) }
+        if let id = body["handOff"] as? String { showHandOff(id, "--json") }
+        if let id = body["sentPrompt"] as? String { showHandOff(id, "--sent") }
+        if let start = body["startHandOff"] as? [String: Any] { startHandOff(start) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
             record["windowNumber"] = window.windowNumber
@@ -506,6 +511,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func looked(_ key: String) {
         guard isToken(key) else { return }
         change(["journal", "looked", key])
+    }
+
+    // "Hand off" or "See prompt" on an item. The page sends only the item's id, checked here as a token.
+    // `python3 -m deskboard launch --item <id> --json` puts together what the sheet shows (who would
+    // run, where, and the prompt) and starts nothing; `--sent` reads back what a hand-off was started
+    // with. The page is always answered, and only with the fields the sheet draws, each of its type.
+    private func showHandOff(_ id: String, _ how: String) {
+        guard isToken(id), ["--json", "--sent"].contains(how) else { return }
+        launch(["--item", id, how], input: nil) { [weak self] found in
+            var answer: [String: Any] = ["id": id, "status": "error", "text": ""]
+            if found?["id"] as? String == id, let status = found?["status"] as? String {
+                answer["status"] = status
+                answer["text"] = found?["text"] as? String ?? ""
+                if let title = found?["title"] as? String { answer["title"] = title }
+                if let prompt = found?["prompt"] as? String { answer["prompt"] = prompt }
+                if let facts = found?["facts"] as? [[String]] { answer["facts"] = facts.filter { $0.count == 2 } }
+            }
+            self?.tellPage("showHandoff", answer)
+        }
+    }
+
+    // "Start in Terminal" in the sheet: the only message that starts an agent. The id is a token and
+    // goes on the command line; the prompt is the user's text and goes to the command's standard
+    // input, never into an argument. `launch --start` finds the item again, keeps the prompt in a
+    // file and opens the terminal. One start runs at a time, and the board is collected after it.
+    // The sheet waits for an answer, so a start that is refused here is answered too.
+    private func startHandOff(_ start: [String: Any]) {
+        guard let id = start["id"] as? String, isToken(id) else { return }
+        guard let prompt = start["prompt"] as? String, let text = prompt.data(using: .utf8),
+              text.count <= 48_000, !handingOff else {
+            let why = handingOff ? "Another hand-off is being started. Try again in a moment."
+                                 : "The prompt is too long to send."
+            tellPage("handoffStarted", ["id": id, "status": "error", "text": why])
+            return
+        }
+        handingOff = true
+        launch(["--item", id, "--start"], input: text) { [weak self] found in
+            guard let self = self else { return }
+            self.handingOff = false
+            var answer: [String: Any] = ["id": id, "status": "error", "text": ""]
+            if found?["id"] as? String == id, let status = found?["status"] as? String {
+                answer["status"] = status
+                answer["text"] = found?["text"] as? String ?? ""
+            }
+            self.tellPage("handoffStarted", answer)
+            if self.collecting { self.collectAgain = true } else { self.refresh() }
+        }
+    }
+
+    // Runs `python3 -m deskboard launch <arguments>` with `input` on its standard input, and hands
+    // the JSON object it printed (or nil) to `then` on the main queue.
+    private func launch(_ arguments: [String], input: Data?, then: @escaping ([String: Any]?) -> Void) {
+        let workDir = resources
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-m", "deskboard", "launch"] + arguments
+            process.currentDirectoryURL = workDir
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["PYTHONDONTWRITEBYTECODE"] = "1"  // keep __pycache__ out of the app bundle
+            process.environment = env
+            let out = Pipe(), into = Pipe()
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            // With nothing to send, the command reads an empty input and not the app's own.
+            process.standardInput = input == nil ? FileHandle.nullDevice : into
+            var data = Data()
+            if (try? process.run()) != nil {
+                if let input = input {
+                    // If the command ended before it read its input, this write fails. Without
+                    // this line the failure would arrive as a signal that ends the whole app.
+                    signal(SIGPIPE, SIG_IGN)
+                    try? into.fileHandleForWriting.write(contentsOf: input)
+                    try? into.fileHandleForWriting.close()
+                }
+                data = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+            }
+            let found = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            DispatchQueue.main.async { then(found) }
+        }
+    }
+
+    // Calls one of the page's own functions with one JSON value.
+    private func tellPage(_ function: String, _ value: [String: Any]) {
+        guard ["showHandoff", "handoffStarted"].contains(function),
+              let payload = try? JSONSerialization.data(withJSONObject: value),
+              let json = String(data: payload, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.\(function)(\(json))", completionHandler: nil)
     }
 
     // Runs `python3 -m deskboard <arguments>`, then collects so the board shows the change at once.

@@ -12,6 +12,7 @@ Read [docs/architecture.md](docs/architecture.md) to find the block your change 
 - `python3 -m deskboard collect` never calls a model and never raises. It runs every 20 seconds.
 - Anything a model or remote service returns is validated in Python before the board shows it. Do not pass model output to the page, a shell command or a file path.
 - Pi always runs with a `--tools` allowlist, and Claude Code with `--tools ""`, `--restricted` and an `--allowedTools` list of exact names. The Copilot CLI runs with deny rules for `shell`, `write`, `url` and `memory`, every MCP server but the named ones switched off, and no allow rule. Never add a code path that runs any of them without these, and never add write tools to a default.
+- The one exception is a hand-off (`deskboard/handoff.py`): the user's own Claude Code, opened in a terminal with the prompt they have just read. It starts only from the Start button of the sheet. Never start one from a timer, a collect, the triage or anything a model returned, never put the prompt or a title on a command line, and never let `handoff.permission_mode` take a mode that skips permission prompts.
 - Tests do not touch the network, GitHub, Pi or the real home folder.
 - Do not read, print or commit anything from `~/.pi/agent/`, and do not put real mail, session text or repository names into tests or docs. Make up fixtures.
 

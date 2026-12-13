@@ -4,7 +4,7 @@ A board that covers your Mac desktop and answers one question: **what needs me r
 
 It watches the things that quietly wait on you (coding agents that stopped to ask something, pull requests with red checks, review requests, mail that needs a reply) and puts them in one ranked list, with everything else kept out of the way. When something does need you, the agent behind the board can tell you what it is about and where you left it.
 
-- **Needs you**: one queue across every source. Agents blocked on your answer come first. Hover an item to set it aside for an hour, until tomorrow, or until it changes. An item you opened steps down to "In progress" until it is done, and comes back if it is still waiting.
+- **Needs you**: one queue across every source. Agents blocked on your answer come first. Hover an item to set it aside for an hour, until tomorrow, or until it changes. An item you opened steps down to "In progress" until it is done, and comes back if it is still waiting. A pull request can be handed to Claude Code: you read and edit the prompt first, and the item shows what its session is doing.
 - **Agents**: every Claude and Copilot session as a kanban of Waiting on you, Running and Ready to review, with the current step and a flag on sessions that went quiet.
 - **Today**, **Can wait**: your next blocks and what is not urgent, from the agent's read of mail and calendar.
 - **GitHub**: your open pull requests, failing checks, reviews and assigned issues.
@@ -25,6 +25,7 @@ recall (past sessions)
 | Board | `deskboard/board.py` | Rank everything into one state object |
 | Agent | `deskboard/agent/` | Run Pi for triage and briefs; validate what it returns |
 | Recall | `deskboard/recall.py` | Search past sessions for context |
+| Hand-off | `deskboard/handoff.py` | Put the prompt for one item together, and start Claude Code in a terminal when you press Start |
 | Config | `deskboard/config.py` | Your settings, with safe defaults |
 | Page | `web/index.html` | Draw the state object |
 | Shell | `app/main.swift` | The desktop-level window and the timers |
@@ -97,6 +98,8 @@ python3 -m deskboard doctor
 Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.
 
 Built and unit-tested, but not yet run against real mail or chat: the triage, briefs and mail search, on any of the three runners.
+
+Built and tested with a stand-in script in a real terminal, but not yet with a real Claude Code session: handing a pull request to Claude Code.
 
 Not built yet: Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 

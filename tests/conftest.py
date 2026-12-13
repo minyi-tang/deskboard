@@ -6,9 +6,11 @@ import os
 
 import pytest
 
-from deskboard import config
+from deskboard import config, handoff
 
 NOW = 1_800_000_000.0
+# The real ones, for the tests of these two functions themselves.
+OPEN_TERMINAL, FIND_CLAUDE = handoff.open_terminal, handoff.find_binary
 
 
 def iso(ts):
@@ -57,6 +59,24 @@ def no_real_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.fixture(autouse=True)
+def no_real_agent(monkeypatch):
+    """A hand-off opens a terminal that runs Claude Code. No test may do either for real.
+
+    A test that starts a hand-off passes its own opener and names its own stand-in
+    for ``claude`` in ``handoff.bin``: the one installed on this machine is never found.
+    """
+
+    def refuse(path, app):
+        raise AssertionError("a test tried to open a real terminal")
+
+    def stand_in_only(settings):
+        return FIND_CLAUDE(settings) if settings["handoff"]["bin"] else None
+
+    monkeypatch.setattr(handoff, "open_terminal", refuse)
+    monkeypatch.setattr(handoff, "find_binary", stand_in_only)
 
 
 def event(ts, kind, agent=None, **data):

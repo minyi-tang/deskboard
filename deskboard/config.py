@@ -88,7 +88,20 @@ DEFAULTS = {
         "git": True,
         "back_after_minutes": 30.0,
     },
+    "handoff": {
+        "enabled": True,
+        "folders": [],
+        "worktree": True,
+        "permission_mode": "",
+        "terminal": "Terminal",
+        "bin": "",
+    },
 }
+# How a handed-off Claude Code session may be started. The modes that never ask are left out
+# on purpose: a hand-off does not get more freedom than the user gives their own sessions.
+PERMISSION_MODES = ["", "manual", "plan", "acceptEdits", "auto"]
+# The name of an app, as `open -a` takes it.
+APP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
 
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 # Local time of day for the end-of-day note, 24-hour.
@@ -205,6 +218,19 @@ def validate(config, warnings):
         )
         note_time = DEFAULTS["agent"]["note_time"]
     config["agent"]["note_time"] = note_time
+    handoff = config["handoff"]
+    if handoff["permission_mode"] not in PERMISSION_MODES:
+        warnings.append(
+            "handoff.permission_mode must be manual, plan, acceptEdits or auto, or empty for "
+            "your own Claude Code setting; using that"
+        )
+        handoff["permission_mode"] = ""
+    if not APP_NAME.match(handoff["terminal"]):
+        warnings.append(
+            "handoff.terminal must be the name of an app; using %s"
+            % DEFAULTS["handoff"]["terminal"]
+        )
+        handoff["terminal"] = DEFAULTS["handoff"]["terminal"]
     for section, key, lowest, highest in RANGES:
         value = config[section][key]
         clamped = min(max(value, lowest), highest)

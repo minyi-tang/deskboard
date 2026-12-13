@@ -21,9 +21,14 @@
     journal opened <id> <mark>   say you used a Needs you item's button; it steps down
     journal looked <key>         say you opened a finished session; it leaves Ready to review
     journal show       print today's journal file
+    launch --item <id> --print   print the prompt and the command a hand-off would run; starts nothing
+    launch --item <id> --start   start that hand-off, with the prompt read from standard input
+    launch --item <id> --sent    print what a hand-off was started with
 
 The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
-``note`` when a collect says one is due.
+``note`` when a collect says one is due. ``launch --start`` is the only command
+that starts an agent which may change files, and the shell runs it only for a
+click on "Start in Terminal".
 """
 
 import argparse
@@ -37,6 +42,7 @@ from deskboard import (
     board,
     config,
     doctor,
+    handoff,
     journal,
     login_item,
     paths,
@@ -103,7 +109,75 @@ def parser():
     j.add_argument("action", choices=("opened", "looked", "show"))
     j.add_argument("id", nargs="?", default="")
     j.add_argument("mark", nargs="?", default="")
+    # What the board's "Hand off" runs. Only --start starts anything.
+    la = sub.add_parser("launch", help="show what handing an item to an agent runs, or start it")
+    la.add_argument("--item", metavar="ID", required=True, help="the Needs you item, by its id")
+    how = la.add_mutually_exclusive_group()
+    how.add_argument(
+        "--print",
+        dest="how",
+        action="store_const",
+        const="print",
+        help="print the prompt and the exact command, and start nothing; this is the default",
+    )
+    how.add_argument(
+        "--json",
+        dest="how",
+        action="store_const",
+        const="json",
+        help="the same as JSON, starting nothing; the Mac shell uses this for the sheet",
+    )
+    how.add_argument(
+        "--start",
+        dest="how",
+        action="store_const",
+        const="start",
+        help="start it in a terminal, with the prompt read from standard input; prints JSON",
+    )
+    how.add_argument(
+        "--sent",
+        dest="how",
+        action="store_const",
+        const="sent",
+        help="print the prompt the item's hand-off was started with, as JSON",
+    )
+    la.set_defaults(how="print")
     return p
+
+
+def run_launch(item_id, how, settings, warnings):
+    """``launch``: what a hand-off would run, the hand-off itself, or what one was started with."""
+
+    # The board is collected again to find the item, so nothing about it comes from the page.
+    def items():
+        return board.build_state(settings, warnings)["needsYou"]
+
+    if how == "sent":
+        found = handoff.sent(item_id)
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "sent" else 1
+    if how == "start":
+        # The prompt as the user left it. It arrives here and never on a command line.
+        raw = sys.stdin.buffer.read(handoff.PROMPT_CHARS * 4 + 1)
+        found = handoff.start(item_id, raw.decode("utf-8", "replace"), settings, items)
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "ok" else 1
+    found = handoff.plan(item_id, settings, items)
+    if how == "json":
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "ok" else 1
+    if found["status"] != "ok":
+        print(found["text"], file=sys.stderr)
+    else:
+        print("Hand off: %s\n" % found["title"])
+        for label, text in found["facts"]:
+            print("%s: %s" % (label, text))
+        print("\nCommand (nothing was started; zeros stand for the session's id):\n")
+        print("  %s\n" % found["command"])
+    if found.get("prompt"):
+        print("Prompt:\n")
+        print(found["prompt"], end="")
+    return 0 if found["status"] == "ok" else 1
 
 
 def run_journal(action, item_id, mark, settings, warnings, now):
@@ -288,6 +362,8 @@ def main(argv=None):
         return doctor.run(settings, warnings)
     elif args.command == "journal":
         return run_journal(args.action, args.id, args.mark, settings, warnings, time.time())
+    elif args.command == "launch":
+        return run_launch(args.item, args.how, settings, warnings)
     else:
         json.dump({"config": settings, "warnings": warnings}, sys.stdout, indent=2)
         return 0

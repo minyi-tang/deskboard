@@ -50,6 +50,9 @@ WHY = {
     "again": "listed again",
     "gone": "no longer listed",
     "looked": "you looked at it",
+    "handed": "handed to an agent",
+    "finished": "the agent finished",
+    "ended": "the agent's session ended",
 }
 # The first word of a commit for each of them.
 VERBS = {
@@ -60,7 +63,13 @@ VERBS = {
     "again": "Back",
     "gone": "Done",
     "looked": "Looked at",
+    "handed": "Handed off",
+    "finished": "Back",
+    "ended": "Back",
 }
+# What became of a hand-off, as deskboard.handoff tells it: the agent still has the item, or
+# it finished, or its session ended before that.
+WORKING, FINISHED, ENDED = "working", "finished", "ended"
 # The mark of a line with nothing about it that could change.
 UNMARKED = token()
 TITLE_CHARS = 160
@@ -271,16 +280,21 @@ def away(entry, mark):
     return bool(entry) and entry["state"] == AWAY and entry["mark"] == mark
 
 
-def settle(entries, items, reporting, now, back_after):
+def settle(entries, items, reporting, now, back_after, held=None):
     """Pure: the day's entries after one look at what the sources list, and what changed.
 
     ``items`` is every Needs you item, set aside or not. ``reporting`` names the
     kinds of source that answered this time: an item that is missing from a
     source that did not answer is only missing, not done. ``back_after`` is how
     long, in seconds, an item the user opened stays out of Needs you while its
-    source still lists it. The changes are ``(why, title)`` pairs, for the history.
+    source still lists it. ``held`` says what became of each item handed to an
+    agent: while the agent works the item stays out, however long that takes,
+    and it comes back when the session finished or ended. A handed-off item that
+    ``held`` does not name is waited for like one the user opened. The changes
+    are ``(why, title)`` pairs, for the history.
     """
     now = int(now)
+    held = held or {}
     listed = {item["id"]: item for item in items}
     out, changes = {}, []
 
@@ -297,6 +311,16 @@ def settle(entries, items, reporting, now, back_after):
                 entry = moved(entry, DONE, "gone")
         elif entry["state"] == DONE:
             entry = moved(entry, OPEN, "again", item["mark"])
+        elif entry["state"] == AWAY and entry["why"] == "handed" and held.get(key) == WORKING:
+            # The agent has it. What changes meanwhile is the agent's to see, not a reason to return.
+            if entry["mark"] != item["mark"]:
+                entry = dict(entry, mark=item["mark"])
+        elif (
+            entry["state"] == AWAY
+            and entry["why"] == "handed"
+            and held.get(key) in (FINISHED, ENDED)
+        ):
+            entry = moved(entry, OPEN, held[key], item["mark"])
         elif entry["state"] == AWAY and entry["mark"] != item["mark"]:
             entry = moved(entry, OPEN, "changed", item["mark"])
         elif entry["state"] == AWAY and now - entry["at"] >= back_after:
@@ -427,7 +451,7 @@ def commit(support, text, runner=subprocess.run, binary=None):
         return False
 
 
-def current(support, items, reporting, now, settings, since=None):
+def current(support, items, reporting, now, settings, since=None, held=None):
     """What a collect needs from the journal, with today's file brought up to date.
 
     Returns ``{"entries": {id: entry}, "looked": {key, ...}}``, or None when the
@@ -435,15 +459,15 @@ def current(support, items, reporting, now, settings, since=None):
     Never raises.
     """
     try:
-        with locked(support, wait=1.0) as held:
+        with locked(support, wait=1.0) as mine:
             day, before, fresh = start(support, now)
             if fresh:
                 before = lasting(before, items, now)
             back_after = settings["back_after_minutes"] * 60
-            after, changes = settle(before, items, reporting, now, back_after)
+            after, changes = settle(before, items, reporting, now, back_after, held)
             after = fit(after)
             # Without the lock a click is writing: this collect only reads, and the next one writes.
-            if held and (after != before or (fresh and after)):
+            if mine and (after != before or (fresh and after)):
                 write(support, day, after)
                 if settings["git"]:
                     commit(support, message(day, changes, len(before) if fresh else 0))
@@ -469,10 +493,39 @@ def opened(support, item_id, mark, now, git=True):
             return False
         if entry["mark"] != mark:
             return False
+        if entry["state"] == AWAY and entry["why"] == "handed":
+            # Looking at what an agent is doing does not take the item back from it.
+            return False
         entries[item_id] = dict(entry, state=AWAY, at=int(now), why="opened")
         write(support, day, fit(entries))
         if git:
             commit(support, message(day, [("opened", entry["title"])]))
+    return True
+
+
+def handed(support, item_id, mark, title, kind, now, git=True):
+    """The user handed an item to an agent: its line becomes ``[>]`` and says so.
+
+    The agent has already been started when this is called, so the line is
+    written whatever the file held: one that is missing is made. Raises
+    ValueError for anything the board never hands out.
+    """
+    if not (is_token(item_id) and is_token(mark)) or kind not in (AGENT, GITHUB, TRIAGE):
+        raise ValueError("not an item of the board")
+    with locked(support, wait=3.0):
+        day, entries, _ = start(support, now)
+        entries[item_id] = {
+            "id": item_id,
+            "state": AWAY,
+            "title": tidy(title),
+            "mark": mark,
+            "at": int(now),
+            "kind": kind,
+            "why": "handed",
+        }
+        write(support, day, fit(entries))
+        if git:
+            commit(support, message(day, [("handed", entries[item_id]["title"])]))
     return True
 
 
