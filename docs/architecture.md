@@ -238,7 +238,7 @@ Copilot sessions (`sources/copilot_sessions.py`) come from `~/.copilot/session-s
 | `session.task_complete`, or a turn that ended with a reply and no tool call, newer than `done_window_hours` | Ready to review |
 | A turn cut short by `abort` or `session.shutdown`, or anything else | Not shown |
 
-Events from sub-agents (those with an `agentId` or a `parentToolCallId`) are skipped; the parent's pending tool call stands for them. Copilot Chat in editors and the Copilot coding agent on github.com are not read.
+Events from sub-agents (those with an `agentId` or a `parentToolCallId`) are skipped; the parent's pending tool call stands for them. A session's title is its `name`, or the first prompt the person typed when it has none. The Copilot app names a session "New session" until someone renames it, so that name counts as none. Copilot Chat in editors and the Copilot coding agent on github.com are not read.
 
 ## Recall and its index
 
