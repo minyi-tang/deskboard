@@ -198,9 +198,11 @@ def test_an_interval_of_the_wrong_type_falls_back_to_the_default():
     assert len(warnings) == 2
 
 
-def test_runner_is_pi_or_claude():
-    cfg, warnings = config.from_dict({"agent": {"runner": "claude"}})
-    assert cfg["agent"]["runner"] == "claude" and warnings == []
+def test_runner_is_copilot_claude_or_pi():
+    assert config.DEFAULTS["agent"]["runner"] == config.RUNNERS[0] == "copilot"
+    for name in ("copilot", "claude", "pi"):
+        cfg, warnings = config.from_dict({"agent": {"runner": name}})
+        assert cfg["agent"]["runner"] == name and warnings == []
     cfg, warnings = config.from_dict({"agent": {"runner": "gpt"}})
-    assert cfg["agent"]["runner"] == "pi"
-    assert warnings == ["agent.runner must be pi or claude; using pi"]
+    assert cfg["agent"]["runner"] == "copilot"
+    assert warnings == ["agent.runner must be copilot, claude or pi; using copilot"]

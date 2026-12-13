@@ -16,7 +16,7 @@ import pytest
 from deskboard import board, config
 from tests.conftest import NOW
 from tests.page import states
-from tests.page.conftest import PAGE, PANEL_IDS
+from tests.page.conftest import PAGE, PAGE_TIME, PANEL_IDS
 
 SCENARIOS = sorted(states.SCENARIOS)
 LANES = ("waiting", "running", "done")
@@ -805,6 +805,236 @@ def test_without_the_shell_there_is_no_bar_and_no_way_back(built, browser):
     assert page.locator(".aside").count() == 0
     assert page.locator("[data-restore]").count() == 0
     assert "set aside" in page.locator("#needs .back").inner_text()
+    context.close()
+
+
+# The journal: what the user opened steps down, and the page says which item that was.
+
+MOVING = """() => {
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const text = (el) => (el ? el.textContent.replace(/\\s+/g, ' ').trim() : '');
+  const link = (el) => (el ? el.dataset.session || el.dataset.url || '' : '');
+  const named = (el) => (el && el.dataset.item ? [el.dataset.item, el.dataset.mark] : null);
+  const block = document.querySelector('#needs .moving');
+  return {
+    head: text(block && block.querySelector('.moving-head')),
+    headShown: shown(block && block.querySelector('.moving-head')),
+    rows: [...document.querySelectorAll('#needs .mv')].map((row) => ({
+      shown: shown(row), name: text(row.querySelector('.name')), time: text(row.querySelector('.time')),
+      link: link(row), named: named(row),
+    })),
+    // Every item of the queue: the button that opens it, and which item that button names.
+    queue: [...document.querySelectorAll('#needs .featured, #needs .need')].map((row) => {
+      const button = row.querySelector('.acts [data-url], .acts [data-session]');
+      return { title: text(row.querySelector('.title, .serif')), link: link(button), named: named(button) };
+    }),
+    done: [...document.querySelectorAll('#agents .done .card, #agents .done .row')].map((el) => ({ link: link(el), looked: el.dataset.looked || null })),
+    others: [...document.querySelectorAll('[data-item], [data-looked]')]
+      .filter((el) => !el.closest('#needs .acts, #needs .mv, #agents .done')).length,
+    faded: [...document.querySelectorAll('.going')].length,
+  };
+}"""
+CLICK_NAMED = (
+    "() => document.querySelectorAll('[data-item], [data-looked]').forEach((el) => el.click())"
+)
+
+
+def test_what_you_opened_is_listed_under_the_queue_with_how_long_ago(built, page_board):
+    state = built["some_in_progress"]
+    moving = state["inProgress"]
+    page_board.render(state)
+    seen = page_board.page.evaluate(MOVING)
+    assert seen["head"] == "In progress 2"
+    assert [row["name"] for row in seen["rows"]] == [flat(n["title"]) for n in moving]
+    assert all(row["shown"] and row["time"] == "opened 1 min ago" for row in seen["rows"])
+    # A row still opens what its item opened, and none of them is left in the queue above.
+    assert [row["link"] for row in seen["rows"]] == [n["session"] or n["url"] for n in moving]
+    assert [row["title"] for row in seen["queue"]] == [flat(n["title"]) for n in state["needsYou"]]
+    assert page_board.look()["headline"] == "Three things need you."
+    # Twenty-five minutes on the same state says so: the time is counted, not written down.
+    page_board.page.clock.set_fixed_time(PAGE_TIME + datetime.timedelta(minutes=25))
+    page_board.render(state)
+    times = {row["time"] for row in page_board.page.evaluate(MOVING)["rows"]}
+    assert times == {"opened 25 min ago"}
+
+
+def test_with_everything_in_progress_the_panel_says_where_it_went(built, page_board):
+    state = built["all_in_progress"]
+    page_board.render(state)
+    seen = page_board.page.evaluate(MOVING)
+    assert seen["queue"] == [{"title": "Nothing needs you right now.", "link": "", "named": None}]
+    assert "in progress below" in page_board.look()["panels"]["needs_you"]["text"]
+    # The head counts all of them; only a few are listed.
+    assert seen["head"] == "In progress %d" % len(state["inProgress"])
+    assert 0 < len(seen["rows"]) < len(state["inProgress"])
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_only_an_items_own_button_names_it_and_only_by_what_the_state_gave(name, built, page_board):
+    state = built[name]
+    page_board.render(state)
+    seen = page_board.page.evaluate(MOVING)
+    on = state["inProgress"] is not None
+    if "needs_you" in state["board"]["panels"]:
+        for row, item in zip(seen["queue"], drawn_needs(state)):
+            named = [item["id"], item["mark"]] if on and row["link"] else None
+            assert row["named"] == named, item["title"]
+        for row, item in zip(seen["rows"], state["inProgress"] or []):
+            assert row["named"] == ([item["id"], item["mark"]] if row["link"] else None)
+    if "agents" in state["board"]["panels"]:
+        keys = [s["key"] for s in state["agents"]["done"]]
+        assert [card["looked"] for card in seen["done"]] == [
+            key if on and card["link"] else None for card, key in zip(seen["done"], keys)
+        ]
+    assert seen["others"] == 0
+    # What a click sends is what was drawn, and using a button never sets anything aside.
+    page_board.page.evaluate(CLICK_NAMED)
+    drawn = [row["named"] for row in seen["queue"] + seen["rows"] if row["named"]]
+    assert page_board.messages("acted") == [{"id": i, "mark": m} for i, m in drawn]
+    assert page_board.messages("looked") == [c["looked"] for c in seen["done"] if c["looked"]]
+    assert page_board.messages("snooze") == [] and page_board.messages("bringBack") == []
+    if not on:
+        assert drawn == [] and page_board.messages("looked") == []
+
+
+def test_using_an_items_button_opens_it_names_it_and_fades_it(built, page_board):
+    state = built["roomy"]
+    page_board.render(state)
+    page = page_board.page
+    second = state["needsYou"][1]
+    row = page.locator("#needs .need").first
+    row.locator(".acts [data-item]").click()
+    assert page_board.messages("open") == [second["url"]]
+    assert page_board.messages("acted") == [{"id": second["id"], "mark": second["mark"]}]
+    faded = "() => [...document.querySelectorAll('#needs .going')].map((el) => el.querySelector('.aside').dataset.id)"
+    assert page.evaluate(faded) == [second["id"]]
+    # The next collect has moved it under the queue, as the board does once the line is marked.
+    rest = [n for n in state["needsYou"] if n is not second]
+    page_board.render(dict(state, needsYou=rest, inProgress=[dict(second, since=NOW)]))
+    seen = page.evaluate(MOVING)
+    assert (seen["head"], seen["faded"]) == ("In progress 1", 0)
+    assert [r["name"] for r in seen["rows"]] == [flat(second["title"])]
+    assert flat(second["title"]) not in [r["title"] for r in seen["queue"]]
+
+
+def test_asking_what_an_item_is_or_setting_it_aside_is_not_opening_it(built, page_board):
+    state = built["roomy"]
+    page_board.render(state)
+    page = page_board.page
+    row = page.locator("#needs .need").first
+    row.locator("[data-brief]").click()
+    row.hover()
+    row.locator(".aside button", has_text="Tomorrow").click()
+    assert len(page_board.messages("brief")) == 1 and len(page_board.messages("snooze")) == 1
+    assert page_board.messages("acted") == [] and page_board.messages("looked") == []
+
+
+def test_a_finished_session_you_open_is_named_once_by_its_key(built, page_board):
+    state = built["roomy"]
+    (done,) = state["agents"]["done"]
+    page_board.render(state)
+    page = page_board.page
+    page.locator("#agents .done .card").click()
+    assert page_board.messages("looked") == [done["key"]]
+    opened = page_board.messages("openSession") + page_board.messages("open")
+    assert opened == [done["session"] or done["url"]]
+    assert page.evaluate(MOVING)["faded"] == 1
+    # The keyboard says the same, and sessions that are not finished are never named.
+    page_board.render(state)
+    page.focus("#agents .done .card")
+    page.keyboard.press("Enter")
+    assert page_board.messages("looked") == [done["key"]] * 2
+    page.evaluate(
+        "() => document.querySelectorAll('#agents .waiting .card, #agents .running .card').forEach((el) => el.click())"
+    )
+    assert page_board.messages("looked") == [done["key"]] * 2
+    assert page_board.messages("acted") == []
+
+
+def test_a_row_in_progress_opens_its_item_again_from_the_keyboard(built, page_board):
+    state = built["some_in_progress"]
+    first = state["inProgress"][0]
+    page_board.render(state)
+    page_board.page.focus("#needs .mv")
+    page_board.page.keyboard.press("Enter")
+    opened = page_board.messages("openSession") + page_board.messages("open")
+    assert opened == [first["session"] or first["url"]]
+    assert page_board.messages("acted") == [{"id": first["id"], "mark": first["mark"]}]
+
+
+QUEUE_SHOWN = "() => [...document.querySelectorAll('#needs .need')].filter((el) => el.getClientRects().length).length"
+
+
+@pytest.mark.parametrize(
+    "size", [(1280, 720), (1440, 900), (2560, 1440)], ids=lambda s: "%dx%d" % s
+)
+def test_rows_in_progress_cost_the_queue_nothing_and_their_count_stays(size, built, open_board):
+    state = built["busy_in_progress"]
+    page_board = open_board(size)
+    page_board.render(state)
+    page = page_board.page
+    seen = page.evaluate(MOVING)
+    assert seen["headShown"] and seen["head"] == "In progress %d" % len(state["inProgress"])
+    shown = [row for row in seen["rows"] if row["shown"]]
+    # Rows are hidden from the bottom, so the ones left are the first ones.
+    assert shown == seen["rows"][: len(shown)]
+    assert page.evaluate(BARS)["cut"] == []
+    if size == (2560, 1440):
+        assert len(shown) == len(seen["rows"]) > 0, "the large window has room for every row"
+    # With the rows taken away and the panel fitted again, the queue shows no more than it did:
+    # a row in progress only ever takes room that nothing in the queue could use.
+    with_rows = page.evaluate(QUEUE_SHOWN)
+    page.evaluate(
+        "() => { document.querySelectorAll('#needs .mv').forEach((el) => el.remove()); fitNeeds(); }"
+    )
+    assert page.evaluate(QUEUE_SHOWN) == with_rows
+
+
+def test_in_progress_of_the_wrong_shape_never_breaks_the_page(built, page_board):
+    state = built["roomy"]
+    before = page_board.look()
+    junk = (3, "soon", {}, states.HOSTILE, [None, 7, "x", [], {}], [{"title": states.HOSTILE}])
+    for moving in junk:
+        page_board.render(dict(state, inProgress=moving))
+        assert_no_markup_got_through(page_board.look(), before)
+        seen = page_board.page.evaluate(MOVING)
+        # Only a list is the journal's; anything else is the journal being off.
+        assert any(row["named"] for row in seen["queue"]) == isinstance(moving, list)
+        assert all(row["named"] is None and row["link"] == "" for row in seen["rows"])
+    odd = dict(state["needsYou"][1], since=states.HOSTILE, url=states.SCRIPT_LINK, session="x")
+    page_board.render(dict(state, inProgress=[odd]))
+    (row,) = page_board.page.evaluate(MOVING)["rows"]
+    assert (row["time"], row["link"], row["named"]) == ("", "", None)
+
+
+def test_an_item_or_a_finish_named_in_the_wrong_shape_is_never_reported(built, page_board):
+    state = built["roomy"]
+    bad = [states.HOSTILE, "A" * 16, "a" * 15, "a" * 17, "", None, 7, "a" * 16 + '" x="']
+    for junk in bad:
+        for field in ("id", "mark"):
+            items = [dict(n, **{field: junk}) for n in state["needsYou"]]
+            page_board.render(dict(state, needsYou=items, inProgress=items[:2]))
+            assert page_board.page.locator("[data-item]").count() == 0, (field, junk)
+        done = [dict(s, key=junk) for s in state["agents"]["done"]]
+        page_board.render(dict(state, agents=dict(state["agents"], done=done)))
+        assert page_board.page.locator("[data-looked]").count() == 0, junk
+    # What was tampered with after it was drawn sends nothing either.
+    page_board.render(state)
+    page_board.page.evaluate(
+        "() => { const b = document.querySelector('[data-item]'); b.dataset.mark = 'nope'; b.click();"
+        " const c = document.querySelector('[data-looked]'); c.dataset.looked = 'x; rm -rf ~'; c.click(); }"
+    )
+    assert page_board.messages("acted") == [] and page_board.messages("looked") == []
+
+
+def test_without_the_shell_what_is_in_progress_is_drawn_and_nothing_is_named(built, browser):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.route(re.compile(r"^https?://"), lambda route: route.abort())
+    page = context.new_page()
+    page.goto(PAGE.as_uri())
+    page.evaluate("(state) => window.render(state)", built["some_in_progress"])
+    assert page.locator("#needs .mv").count() == 2
+    assert page.locator("[data-item], [data-looked]").count() == 0
     context.close()
 
 

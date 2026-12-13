@@ -148,11 +148,13 @@ See [agent.md](agent.md) for setup.
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Run the agent for triage and briefs |
-| `runner` | `"pi"` | What runs it: `pi`, or `claude` for Claude Code with your Claude account's connectors |
-| `tools` | `mcp__gmail__*,mcp__calendar__*` | With `pi`: the only tools the agent may use |
+| `runner` | `"copilot"` | What runs it: `copilot` (GitHub Copilot CLI), `claude` (Claude Code) or `pi`. See [connect.md](connect.md) |
+| `copilot_servers` | `"WorkIQ"` | With `copilot`: the only MCP servers a run may read from, comma-separated. Every other server is switched off for the run |
+| `copilot_tools` | `""` | With `copilot`: exact tool names to show the model. Empty shows every tool of those servers; only read-only ones can run |
 | `claude_tools` | `""` | With `claude`: exact tool names, comma-separated. Empty uses the built-in read-only Slack, Microsoft 365 and Calendar tools |
+| `tools` | `mcp__gmail__*,mcp__calendar__*` | With `pi`: the only tools the agent may use |
 | `model` | `""` | A model for the runner; empty uses its default |
-| `bin` | `""` | Path to `pi` or `claude`; empty searches PATH, Homebrew and nvm |
+| `bin` | `""` | Path to the runner's binary; empty searches PATH, Homebrew and nvm |
 | `timeout_seconds` | `300` | Give up on a run after this long |
 | `triage_ttl_hours` | `2` | Ignore a triage older than this |
 | `triage_minutes` | `30` | Run triage this often, from 5 minutes to 1440 (a day) |
@@ -292,6 +294,20 @@ How it works: turning it on writes one file, `~/Library/LaunchAgents/local.deskb
 The file names the app by its full path. If you move `Deskboard.app`, the tick in the menu goes away because the file still names the old place: choose **Launch at Login** again and it is rewritten for where the app is now. Rebuilding with `./build.sh` keeps the path, so nothing needs redoing.
 
 This is not a `config.toml` setting, because the file above is the whole state.
+
+### `[journal]`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Keep a line for every Needs you item in a file for the day, and let an item you opened step down to "In progress" |
+| `git` | `true` | Keep the folder's history in a local git repository. Nothing is ever pushed |
+| `back_after_minutes` | `30` | How long an item you opened stays out of Needs you while its source still lists it, from 1 minute to 1440 (a day) |
+
+When you use an item's button in Needs you (Open or Review, for instance), the board takes that as "I am on it": the item moves under the queue, to "In progress", and the headline stops counting it. It is done, and gone, when its source no longer lists it: the pull request was reviewed, the mail was answered, the agent got its answer. If it is still listed after `back_after_minutes`, it comes back to Needs you, and it comes back at once when it changes. A finished session you open leaves Ready to review the same way.
+
+The file is `journal/<day>.md` in the support folder (`~/Library/Application Support/Deskboard/`), one line per item: `- [ ]` needs you, `- [>]` in progress, `- [x]` done. `python3 -m deskboard journal show` prints today's. The lines hold item titles, which can be mail subjects, so only your user account can read the folder. The board writes the file; a line you add yourself is not kept, and a box you tick by hand is unticked again while the item is still listed.
+
+The folder is its own git repository, so `git log` there shows what changed and when. Deskboard commits to it and does nothing else: it adds no remote and never pushes, and the commits carry the name "Deskboard", not yours. `git = false` keeps the files without the history. `enabled = false` switches all of it off and leaves the files where they are; the board is then as it was before, and nothing steps down.
 
 ## What is not configurable yet
 

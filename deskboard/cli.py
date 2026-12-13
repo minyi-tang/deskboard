@@ -18,6 +18,9 @@
     hook status        say whether it is installed
     snooze <hour|tomorrow|dismiss> <id> <mark>   set one Needs you item aside
     snooze clear       bring everything set aside back
+    journal opened <id> <mark>   say you used a Needs you item's button; it steps down
+    journal looked <key>         say you opened a finished session; it leaves Ready to review
+    journal show       print today's journal file
 
 The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
 ``note`` when a collect says one is due.
@@ -34,6 +37,7 @@ from deskboard import (
     board,
     config,
     doctor,
+    journal,
     login_item,
     paths,
     permission_hook,
@@ -94,7 +98,51 @@ def parser():
     z.add_argument("action", choices=snooze.CHOICES + ("clear",))
     z.add_argument("id", nargs="?", default="")
     z.add_argument("mark", nargs="?", default="")
+    # What the board runs when an item's own button, or a finished session, is clicked.
+    j = sub.add_parser("journal", help="say what you did with an item, or print today's file")
+    j.add_argument("action", choices=("opened", "looked", "show"))
+    j.add_argument("id", nargs="?", default="")
+    j.add_argument("mark", nargs="?", default="")
     return p
+
+
+def run_journal(action, item_id, mark, settings, warnings, now):
+    support = paths.support_dir()
+    if not settings["journal"]["enabled"]:
+        print(
+            "The journal is off. Set enabled = true under [journal] in config.toml.",
+            file=sys.stderr,
+        )
+        return 3
+    git = settings["journal"]["git"]
+    try:
+        if action == "show":
+            text = journal.text_of(support, now)
+            if text:
+                print(text, end="")
+            else:
+                print("Nothing is written for today yet.")
+            return 0
+        if action == "opened":
+            found = journal.opened(support, item_id, mark, now, git)
+        else:
+            if not snooze.is_token(item_id):
+                raise ValueError("not a session of the board")
+            # The session's title comes from the sources again, never from the page.
+            done = board.build_state(settings, warnings, now)["agents"]["done"]
+            session = next((s for s in done if s.get("key") == item_id), None)
+            title = (
+                "%s: %s" % (session.get("tool") or "Agent", session.get("title")) if session else ""
+            )
+            found = bool(session) and journal.looked(support, item_id, title, now, git)
+    except ValueError:
+        print("journal needs an id and mark, or a key, as `collect` prints them.", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print("Noted." if found else "That is not on the board any more.")
+    return 0 if found else 1
 
 
 def run_snooze(action, item_id, mark, now):
@@ -238,6 +286,8 @@ def main(argv=None):
         return run_note(args.action, settings)
     elif args.command == "doctor":
         return doctor.run(settings, warnings)
+    elif args.command == "journal":
+        return run_journal(args.action, args.id, args.mark, settings, warnings, time.time())
     else:
         json.dump({"config": settings, "warnings": warnings}, sys.stdout, indent=2)
         return 0

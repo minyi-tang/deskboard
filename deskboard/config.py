@@ -19,7 +19,7 @@ PANELS = ["needs_you", "agents", "today", "can_wait", "github"]
 # Colour presets the page knows how to draw. The first is the default look.
 THEMES = ["slate", "graphite", "midnight", "ivory"]
 # Programs that can run the agent. The first is the default.
-RUNNERS = ["pi", "claude"]
+RUNNERS = ["copilot", "claude", "pi"]
 
 DEFAULTS = {
     "sources": {
@@ -55,9 +55,11 @@ DEFAULTS = {
     },
     "agent": {
         "enabled": False,
-        "runner": "pi",
+        "runner": RUNNERS[0],
         "tools": "mcp__gmail__*,mcp__calendar__*",
         "claude_tools": "",
+        "copilot_servers": "WorkIQ",
+        "copilot_tools": "",
         "model": "",
         "bin": "",
         "timeout_seconds": 300.0,
@@ -81,6 +83,11 @@ DEFAULTS = {
         "index": True,
         "last_touched": True,
     },
+    "journal": {
+        "enabled": True,
+        "git": True,
+        "back_after_minutes": 30.0,
+    },
 }
 
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -98,7 +105,12 @@ INTERVALS = (
 )
 # Other numbers with a range. A notification is an interruption: the floor keeps one from
 # firing the moment an agent asks, and past a day a session has left the Waiting lane anyway.
-RANGES = INTERVALS + (("board", "notify_after_minutes", 1.0, 1440.0),)
+# An item the user opened stays out of Needs you for a while: long enough to deal with it,
+# never so long that it is forgotten.
+RANGES = INTERVALS + (
+    ("board", "notify_after_minutes", 1.0, 1440.0),
+    ("journal", "back_after_minutes", 1.0, 1440.0),
+)
 
 
 def font_file(value, name, warnings):
@@ -181,7 +193,9 @@ def validate(config, warnings):
             warnings.append("sources.%s.%s must be positive" % (section, key))
             config["sources"][section][key] = DEFAULTS["sources"][section][key]
     if config["agent"]["runner"] not in RUNNERS:
-        warnings.append("agent.runner must be pi or claude; using %s" % DEFAULTS["agent"]["runner"])
+        warnings.append(
+            "agent.runner must be copilot, claude or pi; using %s" % DEFAULTS["agent"]["runner"]
+        )
         config["agent"]["runner"] = DEFAULTS["agent"]["runner"]
     note_time = config["agent"]["note_time"].strip()
     if note_time and not CLOCK_TIME.match(note_time):

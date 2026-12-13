@@ -196,6 +196,7 @@ def test_assemble_fills_every_field_the_page_reads():
         "headline",
         "needsYou",
         "setAside",
+        "inProgress",
         "agents",
         "github",
         "today",
@@ -225,6 +226,9 @@ def test_assemble_fills_every_field_the_page_reads():
     assert state["today"] is None
     assert state["triage"] is None
     assert state["todos"] is None
+    # Without a journal nothing steps down, and a finished session has no key to be looked at by.
+    assert state["inProgress"] is None
+    assert [s["key"] for s in state["agents"]["done"]] == [None, None]
 
 
 def test_the_triage_age_and_last_error_reach_the_page_only_while_the_agent_is_on(support, settings):

@@ -24,7 +24,7 @@ Deskboard exists to keep one person's attention on the right thing: it shows wha
 |---|---|---|---|
 | Sources | `deskboard/sources/` | Reading one place each and returning plain dicts | Call a model, or know about other sources |
 | Board | `deskboard/board.py` | Ranking source results into the state object | Read files or the network itself |
-| Agent | `deskboard/agent/` | Everything that needs a model, through Pi or Claude Code | Write to the board without validation |
+| Agent | `deskboard/agent/` | Everything that needs a model, through the Copilot CLI, Claude Code or Pi | Write to the board without validation |
 | Recall | `deskboard/recall.py`, `deskboard/recall_index.py`, `deskboard/last_touched.py` | Searching past sessions, with no model | Change anything it reads |
 | Config | `deskboard/config.py` | Defaults, the user's `config.toml`, validation | Raise on a bad file |
 | Page | `web/index.html` | Drawing the state object | Fetch data or decide what matters |
@@ -45,6 +45,7 @@ Two rules hold the design together:
 6. A brief is made only when asked for. "What is this?" on a Needs you item sends the item's `id` to the shell, which runs `python3 -m deskboard brief --item <id>`. That command reads the brief it kept for the item, or collects the board again to find the item, runs Pi and keeps the cleaned answer in `briefs/`. It prints `{id, status, text}`, which the shell hands to `window.showBrief` in the page. Collect never does any of this.
 
 6. When a collect says `timers.noteDue`, the shell runs `python3 -m deskboard note`, which writes today's end-of-day note. The collector only compares the clock with `agent.note_time` and looks for the file; the note itself is written by the separate command, so collecting still never calls a model.
+7. Every collect brings today's journal file up to date with what the sources list. When the user uses an item's own button, or opens a finished session, the page tells the shell which one and the shell runs `python3 -m deskboard journal opened <id> <mark>` or `journal looked <key>`, then collects again. See "The journal".
 
 Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`DESKBOARD_HOME` overrides it):
 
@@ -62,6 +63,8 @@ Files Deskboard writes all live in `~/Library/Application Support/Deskboard/` (`
 | `last-touched.json` | recall | For each Needs you item, the past session it last came up in, readable by the user only; see "Last touched" |
 | `briefs/` | agent | One file per Needs you item a brief was asked for: the cleaned text and when it was made, readable by the user only. Read again for 24 hours, then removed |
 | `snoozed.json` | `deskboard snooze` | The Needs you items the user set aside; see "Setting an item aside". Each collect drops the entries that are over |
+| `journal/<day>.md` | collect, `deskboard journal` | One line per Needs you item of one local day (`2026-03-02.md`): needs you, in progress or done. The folder is a local git repository, readable by the user only; see "The journal" |
+| `journal.lock` | collect, `deskboard journal` | An empty file a collect and a click lock in turn, so neither writes over the other's change to the day's file |
 | `last-render.json` | shell | What actually reached the screen, for debugging |
 
 One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchAgents/local.deskboard.login.plist`, the login item. The shell's "Launch at Login" menu item runs `python3 -m deskboard login-item on|off|status` with the path of the running app, and `deskboard/login_item.py` writes or removes the file. A LaunchAgent rather than `SMAppService`, because the app is built locally and signed ad hoc, and because a file can be tested (`DESKBOARD_LAUNCH_AGENTS` overrides the folder).
@@ -74,8 +77,9 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 |---|---|---|
 | `generatedAt` | number | Epoch seconds of this collect |
 | `headline` | string | The one sentence at the top |
-| `needsYou` | list | The ranked queue, without what the user set aside: `{source, blocking, title, detail, action, url, session, lastTouched, id, mark}` |
+| `needsYou` | list | The ranked queue, without what the user set aside or already acted on: `{source, blocking, title, detail, action, url, session, lastTouched, id, mark}` |
 | `setAside` | number | How many items the user's snoozes and dismissals are hiding from `needsYou` right now |
+| `inProgress` | list or null | The items the user acted on that are still listed, in the queue's order: the fields of a `needsYou` item plus `since`, epoch seconds of when they used its button. Drawn under the queue, and not counted in the headline. Null while the journal is off or its folder cannot be used; see "The journal" |
 | `agents` | object | `waiting`, `running`, `done` lists of sessions, plus `total` and `repos` |
 | `github` | object | Counts and lists from the GitHub source, or `{error}` or `{disabled}` |
 | `today` | object or null | `{now, next}` from the agent's triage |
@@ -90,7 +94,7 @@ One file lives elsewhere, and only once the user asks for it: `~/Library/LaunchA
 | `notify` | list or null | Waits the shell should announce with a macOS notification: `{key, title, body, session, url}` for each session that has waited `board.notify_after_minutes` or longer. Null while `board.notify` is off. The page does not read it; see "Notifications" |
 | `warnings` | list | Problems found in `config.toml`, one short line of text each; the page lists them under the sync time |
 
-A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` (done).
+A session in `agents` has `id`, `title`, `tool` (`Claude` or `Copilot`, shown on the page beside the repository), `repo`, `url`, `session`, `lastAt`, `startedAt`, and by lane: `ask` and `since` (waiting); `activity`, `step`, `total`, `quietFor` (running); `finishedAt`, `note` and `key` (done). `key` names that one finish of the session for the journal, 16 hex digits, or null while the journal is off.
 
 `session` is what makes a session openable from the board. It is the session's id when the id has the exact shape of a Claude session id (a lowercase UUID), and null otherwise, which includes every Copilot session: the shell can only open Claude sessions, so a Copilot session opens its `url` when it has one; a `needsYou` item for a waiting session carries the same value, and every other item has null. Clicking a waiting session, or its Open button in Needs you, sends that id to the shell, which opens `claude://resume?session=<id>` in the Claude desktop app. A waiting session with no `session` falls back to its pull request `url`. Running and finished sessions open their pull request when they have one and the session otherwise.
 
@@ -127,6 +131,50 @@ Hovering an item in Needs you shows a small bar: "1 h", "Tomorrow" (08:00 the ne
 What this cannot see: a single pull request has no mark, so one that is fixed and fails again within a week stays dismissed. And a triage item is only as stable as the agent's title for it: if the agent rewords the title, the item comes back early. That is the safe direction.
 
 Each collect prunes the file (`snooze.prune`): an entry goes when its time has come, when its item's mark changed, or when its item has not been on the board for seven days. Seven days rather than at once, because mail is not read while the Mac sleeps and GitHub can be unreachable, and an item that is only missing must not come back as new. The file holds at most 200 entries and is rewritten only when something changed.
+
+### The journal
+
+The board works out Needs you afresh on every collect, so by itself it cannot tell an item you have just dealt with from one you have not seen. The journal is its memory of that: one plain file per local day, `journal/<day>.md`, with one line per item in the checkbox form `todo.md` uses.
+
+```
+# 2026-03-02
+
+- [ ] Reply on the contract draft <!-- ... -->
+- [>] Checks are failing: Cache the price lookup (10:40, you opened it) <!-- ... -->
+- [x] Which database? (11:05, no longer listed) <!-- ... -->
+```
+
+| Line | Means | On the board |
+|---|---|---|
+| `[ ]` | It needs you | In Needs you |
+| `[>]` | You acted on it and it is in someone else's hands for now | Under the queue, in "In progress"; not counted in the headline |
+| `[x]` | It is done: its source no longer lists it | Gone |
+
+The words are for a person. What the board reads is the comment that ends each line: the item's `id` and `mark`, when the line last changed, where the item comes from (`agent`, `github`, `triage`, or `session` for a finished session) and why it changed. A line without that comment is not the board's and is skipped, and the board writes the whole file again when something changes, so a line of your own in it is not kept. `python3 -m deskboard journal show` prints today's file.
+
+`journal.settle` is the whole rule, and it is pure. On every collect, for every line:
+
+| The line is | and its item | becomes |
+|---|---|---|
+| not there | is listed | `[ ]` |
+| `[ ]` or `[>]` | is no longer listed by a source that answered | `[x]`, "no longer listed" |
+| `[>]` | is still listed after `journal.back_after_minutes` | `[ ]`, "still waiting" |
+| `[>]` | is listed with another `mark` | `[ ]`, "it changed" |
+| `[x]` | is listed again | `[ ]`, "listed again" |
+
+The one move a collect never makes is `[ ]` to `[>]`. That is yours: using an item's own button in Needs you (Open or Review, for instance) makes the page send the item's `id` and `mark` to the shell beside the link it opens, and the shell runs `python3 -m deskboard journal opened <id> <mark>`, which marks the line, and then collects. So an item you opened steps down at once, comes back by itself when it is still listed half an hour later, comes back sooner when it changes, and is done when its source stops listing it. `board.step_down` takes the `[>]` items out of `needsYou` and puts them in `inProgress`; the headline is counted from what is left, the agent's own headline is not used while anything stepped down, and a waiting session you went to answer is left out of `notify` until it comes back. The session itself stays in the Agents panel, because it is still waiting. "What is this?" and setting an item aside are not opening it.
+
+A source that did not answer says nothing about its items. `board.journal_day` passes `settle` the kinds of source that reported on this collect: sessions while a session source is on, GitHub unless it failed with nothing cached, the triage while it is fresh. An item missing from any other source is only missing, and its line is left as it is.
+
+A finished session works the same way with one line and no rule: opening it from Ready to review sends its `key`, a hash of the session's id and the time it finished, and `journal looked <key>` finds the session again itself and writes a `[x]` line for it. `assemble` leaves a session whose key has such a line out of `agents.done`, for as long as the session could be shown (`done_window_hours`). A session that finishes again later has a new key and is shown again.
+
+A new day starts from the lines the last file left open, so nothing that was waiting or in progress is forgotten overnight; done lines stay in the day they were done. A file older than seven days is not carried from, and a line whose source has said nothing for seven days is not carried into another day. A day's file holds at most 400 lines: the oldest done lines go first.
+
+The folder is a git repository of its own, so every change has a history, which `git log` in that folder shows. Each collect or command that changed the file makes one commit, with what changed as its message ("Opened: Review: Add a cache"). Deskboard only ever runs `init`, `config`, `add` and `commit` there. It adds no remote and never pushes; the commits carry the name "Deskboard" and no address of yours, and your own git settings (signing, hooks, your global config) are not used. Titles go in on standard input, never as an argument. If you want the history on another machine, adding a remote and pushing is yours to do. With no git on the Mac, or `journal.git = false`, the files work the same without a history.
+
+The journal never stops a collect: a folder that cannot be read or written, a file full of something else, or a git that fails leaves the board as it is without the journal, and `inProgress` is then null. A collect and a click both read the file, change it and write it back, so they take turns through a lock file, `journal.lock`.
+
+What this cannot see: whether you really dealt with the item. Opening it is the only signal, so an item you opened and closed again is out of the queue until the time is up. And ticking a line by hand does not last while the item's source still lists it: the next collect writes the line from what the sources say. The one edit by hand that does last is changing `[>]` back to `[ ]`, which brings the item back to Needs you at the next collect; the board has no button for that yet.
 
 ### How a session's status is decided
 
@@ -203,11 +251,12 @@ What keeps collect fast:
 These are requirements on every change, not suggestions.
 
 - **Setting an item aside passes checked words only.** The id and the mark must each be 16 lowercase hex digits and the choice one of three fixed words. The check is made in the page, in the shell and in `snooze.add`, so no text from the page reaches a command line.
+- **The journal commands pass checked words only.** `journal opened` takes an id and a mark and `journal looked` takes a key, each 16 lowercase hex digits, checked in the page, in the shell and in `journal.py`. The title on a line is read from the sources again, never from the page. In the journal folder Deskboard runs git with fixed arguments, its own identity and none of the user's git settings, hands it titles on standard input only, and never adds a remote or pushes.
 - **The shell opens two things only.** An `https` link goes to the default browser. A session id goes to the Claude desktop app: the id is checked in the source, in the page and again in the shell, which accepts only a UUID, builds the `claude://resume` link itself from the parsed value, and hands it to the Claude app by bundle identifier. No string from the state object is ever opened as a link of another scheme or run as a command.
 - **The shell runs one command for the page.** `brief --item <id>`, with an id it has checked to be sixteen hex digits. It passes the page only the `id`, `status` and `text` of the answer.
 - **A brief is untrusted too.** `agent/brief.py:clean` keeps printable text only, at most 10 lines and 1200 characters, and cleans a kept file again when it is read. The page caps the length again and sets it with `textContent`.
 - **Model output is untrusted.** `agent/triage.py:clean` keeps only known fields, caps every length and count, and drops any link that is not `https`. The board applies the link rule again in `board.triage_items`. The page escapes all text and only opens `https` links.
-- **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". With `agent.runner = "claude"`, Claude Code is started with no built-in tools and an `--allowedTools` list of exact names instead. Prompts also say "read only", but the allowlist is what enforces it.
+- **The agent is read-only by allowlist.** Pi is started with `--tools` naming exactly the tools in `agent.tools`. An empty allowlist is an error, never "all tools". With `agent.runner = "claude"`, Claude Code is started with no built-in tools and an `--allowedTools` list of exact names instead. With `agent.runner = "copilot"`, the Copilot CLI is started with the shell, writes and the web denied, only the named MCP servers on, and no allow rule, so only tools a server marks read-only can run. Prompts also say "read only", but the allowlist is what enforces it.
 - **Read content is data.** Mail bodies, calendar text and session excerpts go to the model marked as data, and the prompts tell it not to follow instructions found there.
 - **Config is parsed, never executed.** A bad value becomes a warning and a default.
 - **No secrets in this repository or in the support folder.** Pi keeps its own credentials in `~/.pi/agent/`.
@@ -237,4 +286,4 @@ See [agent.md](agent.md). In short: a new prompt goes in `deskboard/agent/prompt
 
 The page's theme list (`THEMES` and the `data-theme` rules in `web/index.html`) mirrors `config.THEMES`; a test keeps them equal.
 
-`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, setting items aside and when they come back, the agent's output cleaning, the Pi command line, recall with and without its index, the last-touched rule and its cache, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It also measures the layout at four window sizes in every theme, failing when a panel leaves the window, covers another or cuts off what is in it, and CI keeps pictures of the boards as an artifact. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).
+`pytest` covers the Python package: Claude and Copilot session parsing, the GitHub summary and cache, config validation, ranking, setting items aside and when they come back, the journal's three states and every move between them, the agent's output cleaning, the Pi command line, recall with and without its index, the last-touched rule and its cache, the setup checks of `doctor` and the CLI. `tests/page/` draws the page in headless WebKit and Chromium from states the real pipeline builds, and checks the DOM: every panel has something in it, markup in a title is shown as text, links go only where the state said, and nothing throws. It also measures the layout at four window sizes in every theme, failing when a panel leaves the window, covers another or cuts off what is in it, and CI keeps pictures of the boards as an artifact. It runs as its own CI job because it needs Playwright; see "Page tests" in CONTRIBUTING.md. The Swift shell has no unit tests yet; Mac CI builds the app and runs the bundled collector (see ROADMAP.md, milestone 5).

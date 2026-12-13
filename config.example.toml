@@ -34,10 +34,13 @@ path = ""                    # empty: todo.md in the support folder, beside conf
 
 [agent]
 enabled = false              # true once the runner is signed in and has tools to read with
-runner = "pi"                # what runs the agent: "pi", or "claude" for Claude Code
-tools = "mcp__gmail__*,mcp__calendar__*"   # with pi: the only tools the agent may use
+runner = "copilot"           # what runs the agent: "copilot", "claude" or "pi"; see docs/connect.md
+copilot_servers = "WorkIQ"   # with copilot: the only MCP servers a run may read from
+copilot_tools = ""           # with copilot: exact tool names to show the model; empty: every
+                             # tool of those servers, of which only read-only ones can run
 claude_tools = ""            # with claude: exact tool names, comma-separated; empty: the
                              # built-in read-only Slack, Microsoft 365 and Calendar tools
+tools = "mcp__gmail__*,mcp__calendar__*"   # with pi: the only tools the agent may use
 model = ""                   # empty: the runner's default model
 bin = ""                     # empty: find the runner on PATH, Homebrew or nvm
 timeout_seconds = 300
@@ -62,3 +65,8 @@ window_days = 30             # how far back session search looks
 limit = 8                    # most sessions returned
 index = true                 # keep a search index of session text in the support folder
 last_touched = true          # say under a Needs you item which past session it last came up in
+
+[journal]
+enabled = true               # keep a line per Needs you item in journal/<day>.md, and let what you opened step down
+git = true                   # commit each change in that folder, so it has a history; nothing is ever pushed
+back_after_minutes = 30      # an item you opened returns to Needs you after this long if it is still waiting (1 to 1440)

@@ -4,7 +4,7 @@ A board that covers your Mac desktop and answers one question: **what needs me r
 
 It watches the things that quietly wait on you (coding agents that stopped to ask something, pull requests with red checks, review requests, mail that needs a reply) and puts them in one ranked list, with everything else kept out of the way. When something does need you, the agent behind the board can tell you what it is about and where you left it.
 
-- **Needs you**: one queue across every source. Agents blocked on your answer come first. Hover an item to set it aside for an hour, until tomorrow, or until it changes.
+- **Needs you**: one queue across every source. Agents blocked on your answer come first. Hover an item to set it aside for an hour, until tomorrow, or until it changes. An item you opened steps down to "In progress" until it is done, and comes back if it is still waiting.
 - **Agents**: every Claude and Copilot session as a kanban of Waiting on you, Running and Ready to review, with the current step and a flag on sessions that went quiet.
 - **Today**, **Can wait**: your next blocks and what is not urgent, from the agent's read of mail and calendar.
 - **GitHub**: your open pull requests, failing checks, reviews and assigned issues.
@@ -84,9 +84,9 @@ python3 -m deskboard brief "Dana's question about the Q3 budget"
 python3 -m deskboard recall --mail office lease
 ```
 
-It runs on Pi, or on Claude Code with your Claude account's Slack and Microsoft 365 connectors, with a tool allowlist, read-only, and nothing it returns reaches the board unvalidated. Setup is in [docs/agent.md](docs/agent.md).
+It runs on the GitHub Copilot CLI (Teams and Outlook through Microsoft's Work IQ), on Claude Code (Slack and Microsoft 365 through your Claude account's connectors) or on Pi, always read-only, and nothing it returns reaches the board unvalidated. To connect Teams, Slack or mail, follow [docs/connect.md](docs/connect.md); the rest is in [docs/agent.md](docs/agent.md).
 
-Setup has several parts: Python, the `gh` login, Pi, its provider login and its MCP servers. To check them all, and get the command that fixes each one that is missing:
+Setup has several parts: Python, the `gh` login, the runner, its sign-in and the servers it reads from. To check them all, and get the command that fixes each one that is missing:
 
 ```bash
 python3 -m deskboard doctor
@@ -96,7 +96,7 @@ python3 -m deskboard doctor
 
 Working today: Claude sessions, Copilot CLI and app sessions, GitHub, the board, customization, session recall, launch at login.
 
-Built and unit-tested, but not yet run against real mail or chat: the triage, briefs and mail search, on Pi and on Claude Code.
+Built and unit-tested, but not yet run against real mail or chat: the triage, briefs and mail search, on any of the three runners.
 
 Not built yet: Slack and Teams, opening a session from the board. [ROADMAP.md](ROADMAP.md) has the plan, and each item is a GitHub issue.
 
