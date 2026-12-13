@@ -316,15 +316,23 @@ The folder is its own git repository, so `git log` there shows what changed and 
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Offer "Hand off" on the Needs you items an agent could take. Nothing starts without the Start button of the sheet |
-| `folders` | `[]` | Checkouts to look in first for an item's repository, for example `["~/code/website"]`. Without it, the folders your past Claude sessions ran in are searched |
-| `worktree` | `true` | Start the session in a new git worktree of the repository (`claude --worktree`), so your own checkout is not touched |
-| `permission_mode` | `""` | The permission mode Claude Code starts in: `manual`, `plan`, `acceptEdits` or `auto`. Empty leaves it to your own Claude Code settings. A mode that skips permission prompts is refused |
+| `agent` | `"claude"` | The agent a hand-off starts on this Mac: `claude` for Claude Code, `copilot` for the GitHub Copilot CLI. One for every item; there is no choice per item |
+| `folders` | `[]` | Checkouts to look in first for an item's repository, for example `["~/code/website"]`. Without it, the folders your past Claude and Copilot sessions ran in are searched |
+| `worktree` | `true` | Start the session in a new git worktree of the repository, so your own checkout is not touched. Claude Code makes its own (`claude --worktree`). For Copilot the hand-off makes one with `git worktree add`, in `<checkout>.worktrees/` beside the checkout, where Copilot keeps its own |
+| `permission_mode` | `""` | The mode the agent starts in: `manual` or `plan`, and for Claude Code also `acceptEdits` or `auto`. Empty leaves it to the agent's own settings. A mode that skips permission prompts is refused |
 | `terminal` | `"Terminal"` | The app the session opens in, by name. It must be one that runs a `.command` file opened with it, as Terminal and iTerm do; only Terminal has been tried |
-| `bin` | `""` | The path to `claude`, when it is not on the usual paths |
+| `bin` | `""` | The path to `claude`, or to `copilot` when that is the agent, when it is not on the usual paths |
 
-"Hand off" shows on a pull request that waits on your review, has changes requested or has failing checks. It opens a sheet that says which agent would run, in which folder and what it may change, with the prompt it would be given. Change the prompt as you like; nothing has started. "Start in Terminal" opens Claude Code in your terminal with that prompt, in the repository's checkout. The item moves to "In progress" and says what its session is doing; "Open session" opens it, and "See prompt" shows what it was told. When the session finishes, or you close its terminal, the item comes back to Needs you.
+"Hand off" shows on a pull request that waits on your review, has changes requested or has failing checks. It opens a sheet that says which agent would run, in which folder and what it may change, with the prompt it would be given. Change the prompt as you like; nothing has started. "Start in Terminal" opens the agent in your terminal with that prompt, in the repository's checkout. The item moves to "In progress" and says what its session is doing; "Open session" opens it, and "See prompt" shows what it was told. When the session finishes, or you close its terminal, the item comes back to Needs you.
 
-The session is your own Claude Code, with your settings. The board adds two things: the commands that push, comment, review or merge are denied to it, and the prompt says to send nothing. That is a guard against the usual way, not a wall, so keep an eye on a session that asks to run something unusual.
+The agent is one setting for the whole Mac. On a machine with Claude Code, leave it; on one that has only GitHub Copilot, set `agent = "copilot"`. The sheet, the prompt and the way an item comes back are the same. When the agent that is set is not installed, the sheet says so: a hand-off never falls back to the other one.
+
+The session is your own agent, with your settings. The board adds two things: commands that send something out are denied to it, and the prompt says to send nothing. How much can be denied differs:
+
+- Claude Code is told to refuse `git push` and the `gh pr`, `gh issue` and `gh release` commands that create, comment, review, merge, close or edit.
+- Copilot matches a command by its first subcommand only, so it cannot be told to refuse `gh pr comment` without also losing `gh pr view`. It is told to refuse `git push` and `gh release`. Before any other command that is not read-only, `gh pr comment` and `gh pr merge` among them, Copilot asks you in the terminal, unless you have told it to stop asking for that command in that repository.
+
+Either way it is a guard against the usual way, not a wall, so keep an eye on a session that asks to run something unusual.
 
 A hand-off needs the journal (`[journal] enabled`), because a handed-off item has to step down, and it needs to find the repository on this Mac. When it cannot, the sheet says so and shows the prompt to copy; name the checkout under `folders`. To see the prompt and the exact command without starting anything:
 

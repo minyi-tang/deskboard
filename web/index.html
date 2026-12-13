@@ -413,6 +413,9 @@ const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '')
 const safeSession = (id) => (typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : '');
 // The desktop app a session opens in. The shell builds a different link for each, so a session with no known app is not one to open.
 const safeApp = (app) => (app === 'claude' || app === 'copilot' ? app : '');
+// The agent a hand-off goes to, one for the whole Mac ([handoff] agent), by the same two words. '' for anything else.
+const AGENT_NAMES = { claude: 'Claude Code', copilot: 'Copilot' };
+const agentName = (app) => AGENT_NAMES[safeApp(app)] || '';
 // Where a click goes: the session when there is one to open, else the https link, else nowhere.
 const target = (url, session, app) => (safeSession(session) && safeApp(app) ? ' data-session="' + safeSession(session) + '" data-app="' + safeApp(app) + '"' : safeUrl(url) ? ' data-url="' + esc(safeUrl(url)) + '"' : '');
 const linkAttr = (t) => (t ? t + ' tabindex="0" role="link"' : '');
@@ -537,16 +540,18 @@ const says = (n) => askButton(n) + handButton(n);
 const handedOf = (n) => (n.handedOff && typeof n.handedOff === 'object' && HAND_STATES.includes(n.handedOff.state) ? n.handedOff : null);
 // What the session of a hand-off is doing and for how long, the part that matters first: a narrow panel cuts the end.
 // `what` is the session's own line about it; it is escaped like a title.
+// The agent is named after the app that opens its session. Where the board no longer knows which one it was, the line names none.
 function handedWords(h, now) {
   const what = typeof h.what === 'string' && h.what.trim() ? ': ' + h.what.trim() : '';
   const time = typeof h.since === 'number' && isFinite(h.since) ? ' ' + mins(Math.max(0, now - h.since)) : '';
   const ago = time ? time + ' ago' : '';
-  if (h.state === 'starting') return 'Claude Code, starting';
-  if (h.state === 'running') return 'Claude Code, working' + time + what;
-  if (h.state === 'waiting') return 'Claude Code, waiting on you' + time + what;
-  if (h.state === 'finished') return 'Claude Code finished' + ago + what;
-  if (h.state === 'ended') return 'Claude Code stopped' + ago + ', before it finished';
-  return 'Claude Code, handed off' + ago;
+  const who = agentName(h.app) || 'The agent';
+  if (h.state === 'starting') return who + ', starting';
+  if (h.state === 'running') return who + ', working' + time + what;
+  if (h.state === 'waiting') return who + ', waiting on you' + time + what;
+  if (h.state === 'finished') return who + ' finished' + ago + what;
+  if (h.state === 'ended') return who + ' stopped' + ago + ', before it finished';
+  return agentName(h.app) ? who + ', handed off' + ago : 'Handed off' + ago;
 }
 // "Open session" and "See prompt" for a hand-off. The session is opened by its id and its app; the prompt is asked for by the item's id.
 const handLinks = (n, h) => (shell() ? (safeSession(h.session) && safeApp(h.app) ? '<button class="ask"' + target('', h.session, h.app) + '>Open session</button>' : '')
@@ -968,7 +973,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 // Only "Start in Terminal" starts an agent: it sends the item's id and the prompt as it stands, and the shell checks the
 // id again. "See prompt" opens the same sheet, read-only, with the prompt a hand-off was started with. Everything in
 // the sheet is set as text, never as HTML: the title is GitHub's, and the prompt can hold anything.
-const sheet = { id: '', mode: '', stage: '', from: null };
+const sheet = { id: '', mode: '', stage: '', from: null, agent: '' };
 const SHEET_NOTES = {
   plan: 'Putting the prompt together.', sent: 'Reading the prompt.', starting: 'Opening the terminal.', empty: 'The prompt is empty.',
   long: 'The prompt is longer than 12000 characters.',
@@ -979,7 +984,10 @@ const sheetPart = (name) => document.getElementById('sheet-' + name);
 const sheetNote = (text) => { sheetPart('note').textContent = text || ''; sheetPart('note').title = text || ''; };
 function drawSheet(found, note) {
   const sent = sheet.mode === 'sent', stage = sheet.stage, ready = stage === 'ready', prompt = found && typeof found.prompt === 'string' ? found.prompt : null;
-  sheetPart('title').textContent = sent ? 'The prompt, as it was sent' : 'Hand off to Claude Code';
+  // Which agent it is comes with the answer: until then, and when there is none to name, the sheet names none.
+  if (found && agentName(found.agent)) sheet.agent = found.agent;
+  const who = agentName(sheet.agent);
+  sheetPart('title').textContent = sent ? 'The prompt, as it was sent' : 'Hand off' + (who ? ' to ' + who : '');
   if (found && typeof found.title === 'string') sheetPart('item').textContent = found.title;
   if (found) {
     const facts = Array.isArray(found.facts) ? found.facts.filter((f) => Array.isArray(f) && f.length === 2 && f.every((x) => typeof x === 'string')).slice(0, 8) : [];
@@ -989,7 +997,7 @@ function drawSheet(found, note) {
     list.hidden = !facts.length;
     sheetPart('prompt').value = prompt === null ? '' : prompt;
     sheetPart('prompt').hidden = sheetPart('label').hidden = prompt === null;
-    sheetPart('label').textContent = sent ? 'What Claude Code was given' : 'The prompt. Change anything you like: nothing has started.';
+    sheetPart('label').textContent = sent ? 'What ' + (who || 'the agent') + ' was given' : 'The prompt. Change anything you like: nothing has started.';
   }
   sheetPart('prompt').readOnly = sent || stage !== 'ready';
   sheetNote(note);
@@ -1006,7 +1014,7 @@ function openSheet(id, mode, from) {
   const bridge = shell();
   if (!bridge || !safeToken(id) || !state) return;
   const item = (state.needsYou || []).concat(Array.isArray(state.inProgress) ? state.inProgress : []).find((n) => n && n.id === id);
-  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false });
+  Object.assign(sheet, { id: id, mode: mode, stage: 'loading', from: from || null, can: false, agent: '' });
   sheetPart('item').textContent = item && typeof item.title === 'string' ? item.title : '';
   drawSheet({ facts: [], prompt: null }, SHEET_NOTES[mode]);
   document.getElementById('sheet').hidden = false;
@@ -1017,13 +1025,13 @@ function closeSheet() {
   if (document.getElementById('sheet').hidden) return;
   document.getElementById('sheet').hidden = true;
   const from = sheet.from;
-  Object.assign(sheet, { id: '', mode: '', stage: '', from: null });
+  Object.assign(sheet, { id: '', mode: '', stage: '', from: null, agent: '' });
   sheetPart('prompt').value = '';
   // The board was drawn again while the sheet was open: the button that opened it may be a new element.
   const back = from && from.dataset ? document.querySelector(from.dataset.hand ? '[data-hand="' + safeToken(from.dataset.hand) + '"]' : '[data-sent="' + safeToken(from.dataset.sent) + '"]') : null;
   if (back) back.focus();
 }
-// Called by the Mac shell with {id, status, text, title, facts, prompt} for the sheet the page asked for.
+// Called by the Mac shell with {id, status, text, title, agent, facts, prompt} for the sheet the page asked for.
 window.showHandoff = function (found) {
   if (!found || found.id !== sheet.id || sheet.stage !== 'loading') return;
   const text = typeof found.text === 'string' ? found.text : '';

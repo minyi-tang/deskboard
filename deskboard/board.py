@@ -415,7 +415,7 @@ def journal_day(config, agents, gh, triage, everything, now, support):
     window = max(config["sources"][name]["done_window_hours"] for name in SESSION_SOURCES)
     since = now - window * 3600
     # What became of each hand-off: the journal lets an item back once its session is over.
-    found = handoff.states(support, agents, now, config["sources"]["claude_sessions"])
+    found = handoff.states(support, agents, now, config["sources"])
     day = journal.current(
         support, everything, reporting, now, config["journal"], since, handoff.held(found)
     )

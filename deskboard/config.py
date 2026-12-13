@@ -90,6 +90,7 @@ DEFAULTS = {
     },
     "handoff": {
         "enabled": True,
+        "agent": "claude",
         "folders": [],
         "worktree": True,
         "permission_mode": "",
@@ -97,9 +98,13 @@ DEFAULTS = {
         "bin": "",
     },
 }
+# The agent a hand-off starts: one for the whole Mac, never one per item.
+HANDOFF_AGENTS = ["claude", "copilot"]
 # How a handed-off Claude Code session may be started. The modes that never ask are left out
 # on purpose: a hand-off does not get more freedom than the user gives their own sessions.
 PERMISSION_MODES = ["", "manual", "plan", "acceptEdits", "auto"]
+# The ones the Copilot CLI has a mode for. acceptEdits and auto are Claude Code's own.
+COPILOT_PERMISSION_MODES = ["", "manual", "plan"]
 # The name of an app, as `open -a` takes it.
 APP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
 
@@ -219,10 +224,24 @@ def validate(config, warnings):
         note_time = DEFAULTS["agent"]["note_time"]
     config["agent"]["note_time"] = note_time
     handoff = config["handoff"]
+    if handoff["agent"] not in HANDOFF_AGENTS:
+        warnings.append(
+            "handoff.agent must be claude or copilot; using %s" % DEFAULTS["handoff"]["agent"]
+        )
+        handoff["agent"] = DEFAULTS["handoff"]["agent"]
     if handoff["permission_mode"] not in PERMISSION_MODES:
         warnings.append(
             "handoff.permission_mode must be manual, plan, acceptEdits or auto, or empty for "
             "your own Claude Code setting; using that"
+        )
+        handoff["permission_mode"] = ""
+    elif handoff["agent"] == "copilot" and (
+        handoff["permission_mode"] not in COPILOT_PERMISSION_MODES
+    ):
+        warnings.append(
+            "handoff.permission_mode = %s is a Claude Code mode; with agent = copilot it must "
+            "be manual or plan, or empty for your own Copilot setting; using that"
+            % handoff["permission_mode"]
         )
         handoff["permission_mode"] = ""
     if not APP_NAME.match(handoff["terminal"]):

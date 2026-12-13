@@ -9,20 +9,26 @@ kept for it and its last-touched line.
 ``start`` is what "Start in Terminal" does, and the only thing in Deskboard that
 starts an agent which may change files. It keeps the prompt as the user left it
 in ``handoffs/<session>.md``, writes a small script beside it and opens that
-script in a terminal. The script runs Claude Code in the folder, with a session
+script in a terminal. The script runs the agent in the folder, with a session
 id chosen here, so the board knows which session belongs to which item. The
 prompt is never part of a command: the script reads it from its file.
 
-That session is the user's own Claude Code, with their settings, in a terminal
-they can see. It is not the board's agent (deskboard/agent), which stays
-read-only. What a hand-off adds is a list of denied commands, the ones that
-push, comment, review or merge, and a prompt that says to send nothing: what
-leaves the Mac stays the user's to do.
+The agent is one setting for the whole Mac, ``handoff.agent``: Claude Code, or
+the GitHub Copilot CLI on a machine that has only that. There is no choice per
+item and no falling back from one to the other. ``AGENTS`` holds what differs
+between the two; the sheet, the prompt, the files kept and the way an item
+comes back are the same.
+
+That session is the user's own agent, with their settings, in a terminal they
+can see. It is not the board's agent (deskboard/agent), which stays read-only.
+What a hand-off adds is a list of denied commands and a prompt that says to
+send nothing: what leaves the Mac stays the user's to do.
 """
 
 import contextlib
 import datetime
 import fcntl
+import glob
 import json
 import os
 import re
@@ -34,7 +40,7 @@ import uuid
 
 from deskboard import journal, paths
 from deskboard.agent import brief, pi
-from deskboard.sources import claude_sessions
+from deskboard.sources import claude_sessions, copilot_sessions
 from deskboard.sources.triage import redact
 from deskboard.text import SESSION_ID, clip, openable
 
@@ -47,6 +53,8 @@ ITEM_ID = re.compile(r"[0-9a-f]{16}")
 SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
 # The one kind of link a hand-off starts from: a pull request on github.com. Every part
 # of it ends up in the prompt, so every part is of a known shape.
+# Where Copilot keeps the worktrees of a checkout: in a folder of this name beside it.
+WORKTREES = ".worktrees"
 PULL = re.compile(
     r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})/pull/(\d{1,9})/?\Z"
 )
@@ -57,8 +65,8 @@ CWD = re.compile(rb'"cwd":"((?:[^"\\]|\\.)*)"')
 # command's arguments can hold.
 PROMPT_CHARS = 12000
 # A session's log appears a moment after its terminal opens, or once the user has answered
-# Claude Code's own first questions there. A session in no lane is "starting" for this long,
-# which is also how long a quiet log still counts as running (claude_sessions.MID_TURN_SECONDS).
+# the agent's own first questions there. A session in no lane is "starting" for this long,
+# which is also how long a quiet log still counts as running (MID_TURN_SECONDS in both sources).
 STARTING_SECONDS = 600
 KEEP_DAYS = 30
 MAX_RECORDS = 200
@@ -81,6 +89,67 @@ DENIED = (
     "Bash(gh issue edit *)",
     "Bash(gh release *)",
 )
+# The same for the Copilot CLI, which matches a command by its name and first subcommand
+# and no further: "shell(gh pr)" is every `gh pr` command, `gh pr view` and `gh pr checkout`
+# with it, and there is no rule for `gh pr comment` alone. So only the commands that do
+# nothing but send are denied here. Before any other command that is not read-only, Copilot
+# asks in the terminal, unless the user has told it to stop asking for that command.
+COPILOT_DENIED = ("shell(git push)", "shell(gh release)")
+# What differs between the agents a hand-off can start. ``app`` is how the shell opens the
+# session (deskboard.text.SESSION_APPS) and ``source`` the source that follows it.
+AGENTS = {
+    "claude": {
+        "name": "Claude Code",
+        "long": "Claude Code",
+        "command": "claude",
+        "folders": ("~/.local/bin", "~/.claude/local"),
+        "install": "Install Claude Code",
+        "source": "claude_sessions",
+        "guard": (
+            "Claude Code is told to refuse the usual commands that push, comment, review "
+            "or merge, and the prompt says to send nothing."
+        ),
+        "modes": {
+            "": "It runs with your own Claude Code settings and permissions.",
+            "manual": "It asks you in the terminal before it changes a file or runs a command.",
+            "plan": "It starts in plan mode: it shows you a plan before it changes anything.",
+            "acceptEdits": "It edits files without asking, and asks before it runs a command.",
+            "auto": "It runs in Claude Code's auto mode.",
+        },
+    },
+    "copilot": {
+        "name": "Copilot",
+        "long": "GitHub Copilot",
+        "command": "copilot",
+        "folders": (),
+        "install": "Install the GitHub Copilot CLI",
+        "source": "copilot_sessions",
+        "guard": (
+            "Copilot is told to refuse `git push` and `gh release`. It has no rule for "
+            "`gh pr comment` or `gh pr merge` alone, so it asks you in the terminal before "
+            "those, unless you have told it to stop asking about `gh pr`. The prompt says "
+            "to send nothing."
+        ),
+        # deskboard.config keeps the Claude Code modes with no Copilot counterpart out.
+        "modes": {
+            "": "It runs with your own Copilot settings and permissions.",
+            "manual": (
+                "It starts in Copilot's interactive mode, which asks you in the terminal "
+                "before it changes a file or runs a command that is not read-only."
+            ),
+            "plan": "It starts in plan mode: it shows you a plan before it changes anything.",
+        },
+    },
+}
+# `copilot --mode <word>` for a permission mode; none for the user's own setting.
+COPILOT_MODES = {"manual": "interactive", "plan": "plan"}
+# What a Copilot session is called, so it is not one more "New session" in Copilot's own list.
+# {repo} and {n} come from the pull request's link, whose parts are of a known shape.
+SESSION_NAMES = {
+    "checks": "Hand-off: failing checks on {repo}#{n}",
+    "changes": "Hand-off: changes asked on {repo}#{n}",
+    "review": "Hand-off: review of {repo}#{n}",
+}
 # What each kind of item asks of the agent. {n} is the pull request's number.
 BRANCH = (
     "check out its branch here (`gh pr checkout {n}`; if git says the branch is already "
@@ -272,6 +341,30 @@ def remotes_of(checkout):
     return names
 
 
+def copilot_folders(settings, limit=200):
+    """The folders past Copilot sessions ran in, the most recent session first."""
+    root = os.path.expanduser(settings["sessions_dir"])
+    dated = []
+    for path in glob.glob(os.path.join(glob.escape(root), "*", "workspace.yaml")):
+        try:
+            dated.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    folders = []
+    for _, path in sorted(dated, reverse=True)[:limit]:
+        workspace = copilot_sessions.read_workspace(path)
+        folder = workspace.get("git_root") or workspace.get("cwd")
+        if not isinstance(folder, str) or not os.path.isabs(folder):
+            continue
+        folders.append(folder)
+        # Copilot keeps worktrees in <checkout>.worktrees, beside the checkout. One that
+        # has since been removed still says where its checkout is.
+        beside = os.path.dirname(folder.rstrip(os.sep))
+        if beside.endswith(WORKTREES):
+            folders.append(beside[: -len(WORKTREES)])
+    return folders
+
+
 def session_folders(settings, limit=200):
     """The folders past Claude sessions ran in, the most recent project first."""
     newest = {}
@@ -300,13 +393,19 @@ def find_folder(target, config):
     """The local checkout of the repository ``target`` is in, or None.
 
     The folders named in ``handoff.folders`` come first, then the ones past
-    sessions ran in. A folder counts when one of its git remotes is the
-    repository, whatever the folder is called. Only files are read: git is not run.
+    sessions ran in, Claude Code's and Copilot's alike: this is about where the
+    repository is on this Mac, not about which agent gets the item. A folder
+    counts when one of its git remotes is the repository, whatever the folder
+    is called. Only files are read: git is not run.
     """
     wanted = ("%s/%s" % (target["owner"], target["repo"])).lower()
     named = [os.path.expanduser(folder) for folder in config["handoff"]["folders"]]
+    sources = config["sources"]
+    past = session_folders(sources["claude_sessions"]) + copilot_folders(
+        sources["copilot_sessions"]
+    )
     seen = set()
-    for folder in named + session_folders(config["sources"]["claude_sessions"]):
+    for folder in named + past:
         checkout = checkout_of(folder)
         if not checkout or checkout in seen:
             continue
@@ -320,18 +419,36 @@ def find_folder(target, config):
 
 
 def find_binary(config):
-    """The path to the user's ``claude``, or None. ``handoff.bin`` wins when set."""
+    """The path to the agent that is set, or None. ``handoff.bin`` wins when set."""
+    agent = AGENTS[config["handoff"]["agent"]]
     settings = {"bin": config["handoff"]["bin"]}
-    path = pi.find_binary("claude", settings, ["~/.local/bin", "~/.claude/local"])
+    path = pi.find_binary(agent["command"], settings, agent["folders"])
     return path if path and os.path.exists(path) else None
 
 
-def arguments(binary, session, settings):
-    """Everything on Claude Code's command line but the prompt, which comes last and from a file."""
+def worktree_name(session):
+    """A name of its own for every hand-off: the same item handed off twice gets two worktrees."""
+    return "deskboard-" + session[:8]
+
+
+def session_name(kind, target):
+    """What a hand-off's session is called where the agent takes a name."""
+    return SESSION_NAMES[kind].format(repo=target["repo"], n=target["number"])
+
+
+def arguments(binary, session, settings, name=""):
+    """Everything on the agent's command line but the prompt, which comes last and from a file."""
+    if settings["agent"] == "copilot":
+        args = [binary, "--session-id", session]
+        if name:
+            args.append("--name=" + name)
+        if COPILOT_MODES.get(settings["permission_mode"]):
+            args += ["--mode", COPILOT_MODES[settings["permission_mode"]]]
+        # One rule to a flag: --deny-tool alone takes every word after it as a rule.
+        return args + ["--deny-tool=" + rule for rule in COPILOT_DENIED]
     args = [binary, "--session-id", session]
     if settings["worktree"]:
-        # A name of its own for every hand-off: the same item handed off twice gets two worktrees.
-        args += ["--worktree", "deskboard-" + session[:8]]
+        args += ["--worktree", worktree_name(session)]
     if settings["permission_mode"]:
         args += ["--permission-mode", settings["permission_mode"]]
     # The deny list takes every word after it, so "--" ends it: what follows is the prompt,
@@ -339,34 +456,56 @@ def arguments(binary, session, settings):
     return args + ["--disallowedTools", *DENIED, "--"]
 
 
-def command_line(args, prompt_path):
+def command_line(args, prompt_path, agent="claude"):
     """The command as a shell is given it. The prompt is read from its file, never typed."""
-    return '%s "$(cat %s)"' % (" ".join(shlex.quote(a) for a in args), shlex.quote(prompt_path))
+    words = " ".join(shlex.quote(a) for a in args)
+    if agent == "copilot":
+        # Copilot takes the prompt as the value of --interactive. Joined to the flag with
+        # "=", it is that value whatever it starts with.
+        return '%s "--interactive=$(cat %s)"' % (words, shlex.quote(prompt_path))
+    return '%s "$(cat %s)"' % (words, shlex.quote(prompt_path))
 
 
-def script(folder, args, prompt_path, ended_path):
+def steps(folder, session, settings):
+    """The shell commands that go to where the agent runs, in order.
+
+    Claude Code makes its own worktree (--worktree). The Copilot CLI cannot be
+    given a worktree and a session id together, and the id is how the board
+    knows the session, so for Copilot the worktree is made here, with git, in
+    the folder Copilot keeps its own worktrees in.
+    """
+    lines = ["cd %s" % shlex.quote(folder)]
+    if settings["agent"] == "copilot" and settings["worktree"]:
+        name = worktree_name(session)
+        path = os.path.join(folder + WORKTREES, name)
+        lines.append("git worktree add -b %s %s" % (shlex.quote(name), shlex.quote(path)))
+        lines.append("cd %s" % shlex.quote(path))
+    return lines
+
+
+def script(folder, session, settings, args, prompt_path, ended_path):
     """The text of the file a terminal runs for one hand-off.
 
     When the script is over, however that came about, it leaves an empty file
     at ``ended_path``: closing the terminal mid-run is known at the next collect,
     and not only once the session's log has been quiet for a while.
     """
-    # Claude Code installed with npm starts `node`: the folders it is linked through come first.
+    # An agent installed with npm starts `node`: the folders it is linked through come first.
     folders = os.pathsep.join(pi.link_folders(args[0]))
+    name = AGENTS[settings["agent"]]["name"]
     return "\n".join(
         [
             "#!/bin/sh",
-            "# Written by Deskboard for one hand-off. Claude Code is given the prompt kept in the",
+            "# Written by Deskboard for one hand-off. %s is given the prompt kept in the" % name,
             "# file named on the last line.",
             'PATH=%s:"$PATH"' % shlex.quote(folders),
             "export PATH",
             "ended=%s" % shlex.quote(ended_path),
             "trap ': > \"$ended\"' EXIT",
             "trap 'exit 129' HUP INT TERM",
-            "cd %s || exit 1" % shlex.quote(folder),
-            command_line(args, prompt_path),
-            "",
         ]
+        + [line + " || exit 1" for line in steps(folder, session, settings)]
+        + [command_line(args, prompt_path, settings["agent"]), ""]
     )
 
 
@@ -387,30 +526,19 @@ def open_terminal(path, app):
 
 # What the sheet shows, and what Start does.
 
-MODES = {
-    "": "It runs with your own Claude Code settings and permissions.",
-    "manual": "It asks you in the terminal before it changes a file or runs a command.",
-    "plan": "It starts in plan mode: it shows you a plan before it changes anything.",
-    "acceptEdits": "It edits files without asking, and asks before it runs a command.",
-    "auto": "It runs in Claude Code's auto mode.",
-}
-
 
 def facts_of(config, folder):
     """What the sheet says before anything starts, as [label, sentence] pairs."""
     settings = config["handoff"]
+    agent = AGENTS[settings["agent"]]
     where = short(folder)
     if settings["worktree"]:
         where += ", in a new git worktree, so your own checkout is not touched"
+    mode = agent["modes"].get(settings["permission_mode"], agent["modes"][""])
     return [
-        ["Agent", "Claude Code, in %s" % one_line(settings["terminal"], 40)],
+        ["Agent", "%s, in %s" % (agent["long"], one_line(settings["terminal"], 40))],
         ["Folder", where],
-        [
-            "May change",
-            "Files in that folder. %s Claude Code is told to refuse the usual commands that "
-            "push, comment, review or merge, and the prompt says to send nothing."
-            % MODES[settings["permission_mode"]],
-        ],
+        ["May change", "Files in that folder. %s %s" % (mode, agent["guard"])],
         [
             "Reports back",
             "In its session. The item moves to In progress and shows what the session is doing.",
@@ -451,6 +579,7 @@ def prepare(item_id, config, items, now):
     kind, target = item.get("canHandOff"), target_of(item.get("url"))
     if kind not in KINDS or not target:
         return None, result(item_id, "error", "This item cannot be handed off.")
+    name = config["handoff"]["agent"]
     prompt = compose(
         item, kind, target, brief.cached(item_id, now) or "", config["handoff"]["worktree"]
     )
@@ -462,14 +591,18 @@ def prepare(item_id, config, items, now):
             "No folder on this Mac was found for %s/%s. Name its checkout under folders in "
             "[handoff] in config.toml." % (target["owner"], target["repo"])
         )
-        return None, result(item_id, "nofolder", text, title=title, prompt=prompt)
+        return None, result(item_id, "nofolder", text, title=title, prompt=prompt, agent=name)
     binary = find_binary(config)
     if not binary:
-        text = "claude was not found. Install Claude Code, or set bin under [handoff]."
+        text = "%s was not found. %s, or set bin under [handoff]." % (
+            AGENTS[name]["command"],
+            AGENTS[name]["install"],
+        )
         return None, result(item_id, "error", text)
     return {
         "item": item,
         "kind": kind,
+        "target": target,
         "title": title,
         "prompt": prompt,
         "folder": folder,
@@ -490,16 +623,20 @@ def plan(item_id, config, items, now=None):
         if refusal:
             return refusal
         # The session's id is made when it starts. Zeros stand for it here.
+        settings = config["handoff"]
         base = os.path.join(folder_of(paths.support_dir()), SAMPLE_ID)
-        args = arguments(found["binary"], SAMPLE_ID, config["handoff"])
-        shown = "cd %s && %s" % (shlex.quote(found["folder"]), command_line(args, base + ".md"))
+        name = session_name(found["kind"], found["target"])
+        args = arguments(found["binary"], SAMPLE_ID, settings, name)
+        shown = steps(found["folder"], SAMPLE_ID, settings)
+        shown.append(command_line(args, base + ".md", settings["agent"]))
         return result(
             item_id,
             "ok",
             title=found["title"],
+            agent=settings["agent"],
             facts=facts_of(config, found["folder"]),
             prompt=found["prompt"],
-            command=shown,
+            command=" && ".join(shown),
         )
     except Exception as exc:  # noqa: BLE001 - the sheet shows the reason instead
         return result(item_id if isinstance(item_id, str) else "", "error", reason(exc))
@@ -594,9 +731,9 @@ def begin(item_id, prompt, config, items, now, opener, new_id):
         return result(item_id, "error", "No session id could be made.")
     prune(support, now)
     base = os.path.join(folder_of(support), session)
-    text = script(
-        found["folder"], arguments(found["binary"], session, settings), base + ".md", base + ENDED
-    )
+    name = session_name(found["kind"], found["target"])
+    args = arguments(found["binary"], session, settings, name)
+    text = script(found["folder"], session, settings, args, base + ".md", base + ENDED)
     try:
         try:
             write_private(base + ".md", prompt, now)
@@ -622,8 +759,10 @@ def begin(item_id, prompt, config, items, now, opener, new_id):
     record = {
         "id": item_id,
         "session": session,
+        "agent": settings["agent"],
         "kind": found["kind"],
         "folder": found["folder"],
+        "repo": found["target"]["repo"],
         "startedAt": now,
         "title": found["title"],
     }
@@ -658,7 +797,7 @@ def read_record(support, item_id):
         return None
     if not isinstance(kept, dict) or kept.get("id") != item_id:
         return None
-    session, at = kept.get("session"), kept.get("startedAt")
+    session, at, agent = kept.get("session"), kept.get("startedAt"), kept.get("agent")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         return None
     if not isinstance(at, (int, float)) or isinstance(at, bool) or at != at:
@@ -666,9 +805,12 @@ def read_record(support, item_id):
     return {
         "id": item_id,
         "session": session,
+        # A record from before the agent could be chosen is Claude Code's.
+        "agent": agent if isinstance(agent, str) and agent in AGENTS else "claude",
         "startedAt": at,
         "title": one_line(kept.get("title"), 160),
         "folder": kept.get("folder") if isinstance(kept.get("folder"), str) else "",
+        "repo": kept.get("repo") if isinstance(kept.get("repo"), str) else "",
     }
 
 
@@ -701,8 +843,8 @@ def state_of(record, agents, now, over=False):
     session = record["session"]
     out = {
         "session": openable(session),
-        # A hand-off is a Claude Code session, which the Claude desktop app opens.
-        "app": "claude",
+        # The app that opens the session: Claude's for Claude Code, Copilot's for the Copilot CLI.
+        "app": record["agent"],
         "state": "starting",
         "what": None,
         "since": record["startedAt"],
@@ -731,19 +873,26 @@ def state_of(record, agents, now, over=False):
     return out
 
 
-def states(support, agents, now, settings):
+def repos_of(record):
+    """The names the record's session can go by in its source's ``ignore_repos``."""
+    if record["agent"] == "copilot":
+        # Copilot names a session's repository after its remote, or else after its folder.
+        return {record["repo"], os.path.basename(record["folder"].rstrip(os.sep))} - {""}
+    return {claude_sessions.repo_of(record["folder"])}
+
+
+def states(support, agents, now, sources):
     """``{item id: state}`` for every hand-off the board can follow. Never raises.
 
-    ``settings`` are the Claude sessions source's. With that source off, or the
-    repository left out of it, a session is in no lane whatever it is doing, so
-    its hand-off is not followed and is missing here.
+    ``sources`` are the settings of the sources. With the source of a hand-off's
+    agent off, or the repository left out of it, a session is in no lane whatever
+    it is doing, so its hand-off is not followed and is missing here.
     """
     try:
-        if not settings["enabled"]:
-            return {}
-        ignored, found = set(settings["ignore_repos"]), {}
+        found = {}
         for key, record in records(support).items():
-            if claude_sessions.repo_of(record["folder"]) in ignored:
+            settings = sources[AGENTS[record["agent"]]["source"]]
+            if not settings["enabled"] or repos_of(record) & set(settings["ignore_repos"]):
                 continue
             over = os.path.exists(os.path.join(folder_of(support), record["session"] + ENDED))
             found[key] = state_of(record, agents, now, over)
@@ -776,13 +925,20 @@ def sent(item_id, support=None):
             prompt = clean_prompt(f.read(PROMPT_CHARS * 4)[:PROMPT_CHARS])
         started = datetime.datetime.fromtimestamp(record["startedAt"])
         facts = [
-            ["Agent", "Claude Code"],
+            ["Agent", AGENTS[record["agent"]]["long"]],
             ["Folder", short(record["folder"]) if record["folder"] else "Not recorded"],
             [
                 "Started",
                 "%s %d, %s" % (started.strftime("%b"), started.day, started.strftime("%H:%M")),
             ],
         ]
-        return result(item_id, "sent", title=record["title"], facts=facts, prompt=prompt)
+        return result(
+            item_id,
+            "sent",
+            title=record["title"],
+            agent=record["agent"],
+            facts=facts,
+            prompt=prompt,
+        )
     except Exception as exc:  # noqa: BLE001 - the sheet shows the reason instead
         return result(item_id, "error", reason(exc))

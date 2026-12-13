@@ -94,10 +94,11 @@ def plan(item, **changed):
         "status": "ok",
         "text": "",
         "title": item["title"],
+        "agent": "claude",
         "facts": [
             ["Agent", "Claude Code, in Terminal"],
             ["Folder", "~/code/api, in a new git worktree, so your own checkout is not touched"],
-            ["May change", "Files in that folder. " + handoff.MODES[""]],
+            ["May change", "Files in that folder. " + handoff.AGENTS["claude"]["modes"][""]],
             ["Reports back", "In its session. The item moves to In progress."],
         ],
         "prompt": "Prepare the review of this pull request for me.\n\n    Review: Bump the parser\n",
@@ -215,7 +216,8 @@ def test_hand_off_asks_for_the_prompt_by_the_items_id_and_starts_nothing(built, 
     hand(page_board, item)
     assert sent_to_shell(page_board) == [{"handOff": item["id"]}]
     seen = sheet_of(page_board)
-    assert seen["open"] and seen["title"] == "Hand off to Claude Code"
+    # Which agent it would be comes with the answer: until then the sheet names none.
+    assert seen["open"] and seen["title"] == "Hand off"
     assert (seen["item"], seen["note"]) == (item["title"], "Putting the prompt together.")
     # Nothing to read yet, so nothing to start or copy.
     assert (seen["prompt"], seen["facts"], seen["copy"]) == (None, [], None)
@@ -227,6 +229,7 @@ def test_hand_off_asks_for_the_prompt_by_the_items_id_and_starts_nothing(built, 
 def test_the_sheet_says_what_would_run_and_the_prompt_can_be_changed(built, page_board):
     item = opened(page_board, built["handed_off"])
     seen = sheet_of(page_board)
+    assert seen["title"] == "Hand off to Claude Code"
     assert seen["item"] == item["title"] and seen["note"] == ""
     assert seen["facts"][:4] == [
         "Agent",
@@ -336,6 +339,7 @@ def test_once_it_started_the_sheet_closes_and_the_item_fades_until_the_board_ans
     after["needsYou"].remove(moved)
     moved["handedOff"] = {
         "session": states.session_id(45),
+        "app": "claude",
         "state": "starting",
         "what": None,
         "since": state["generatedAt"],
@@ -765,6 +769,9 @@ def test_a_session_of_no_known_app_is_not_a_link(app, built, page_board):
     seen = page_board.page.evaluate(HANDED)
     for drawn in seen["rows"] + seen["lines"]:
         assert [name for name, _ in drawn["buttons"]] == ["See prompt"]
+    # Nor is it a name: the line says what happened and names no one.
+    said = [row["doing"] for row in seen["rows"]] + [line["said"] for line in seen["lines"]]
+    assert all(text.startswith("The agent") for text in said)
     assert page_board.look()["planted"] == []
 
 
@@ -781,17 +788,123 @@ def test_times_are_counted_from_the_state_and_a_hand_off_with_no_record_is_still
     }
     second["handedOff"] = {
         "session": states.session_id(41),
+        "app": "claude",
         "state": "starting",
         "what": "ignored?",
         "since": None,
     }
     page_board.render(state)
     seen = page_board.page.evaluate(HANDED)
+    # With no record the board does not know whose session it was, so the line names no one.
     assert [row["doing"] for row in seen["rows"]] == [
-        "Claude Code, handed off 1 h ago",
+        "Handed off 1 h ago",
         "Claude Code, starting",
     ]
     assert seen["rows"][0]["buttons"] == [["See prompt", first["id"]]]
+
+
+# The other agent. Which one a hand-off starts is one setting for the whole Mac, so a board
+# shows one or the other; what the page does is name it, from two fixed words.
+
+
+def as_copilot(state):
+    """The handed_off board of a Mac whose agent is the Copilot CLI."""
+    state = copy.deepcopy(state)
+    for n in state["needsYou"] + state["inProgress"]:
+        if n["handedOff"]:
+            n["handedOff"]["app"] = "copilot"
+    return state
+
+
+@pytest.mark.parametrize(
+    "agent, title",
+    [
+        ("claude", "Hand off to Claude Code"),
+        ("copilot", "Hand off to Copilot"),
+        (None, "Hand off"),
+        ("pi", "Hand off"),
+        (5, "Hand off"),
+        (states.HOSTILE, "Hand off"),
+    ],
+    ids=lambda a: repr(a)[:12],
+)
+def test_the_sheet_names_the_agent_the_answer_names_and_no_other(agent, title, built, page_board):
+    opened(page_board, built["handed_off"], agent=agent)
+    seen = sheet_of(page_board)
+    assert seen["title"] == title and seen["start"] == "on"
+    assert page_board.look()["planted"] == []
+
+
+def test_the_name_does_not_outlive_the_sheet_it_came_with(built, page_board):
+    state = built["handed_off"]
+    item = opened(page_board, state, agent="copilot")
+    assert sheet_of(page_board)["title"] == "Hand off to Copilot"
+    page_board.page.locator("#sheet-cancel").click()
+    hand(page_board, item)
+    assert sheet_of(page_board)["title"] == "Hand off"
+    show(page_board, plan(item))
+    assert sheet_of(page_board)["title"] == "Hand off to Claude Code"
+
+
+def test_a_copilot_hand_off_is_told_and_opened_as_copilots(built, page_board):
+    state = as_copilot(built["handed_off"])
+    page_board.render(state)
+    page = page_board.page
+    seen = page.evaluate(HANDED)
+    assert [row["doing"] for row in seen["rows"]] == [
+        "Copilot, waiting on you 6 min: Keep the old cookie name?",
+        "Copilot, working 16 min: Read the failing run",
+    ]
+    assert [line["said"] for line in seen["lines"]] == [
+        "Copilot finished 1 min ago: The review is written.",
+        "Copilot stopped 1 min ago, before it finished",
+    ]
+    for button in page.locator("#needs .mv button, #needs .handed button").all():
+        if button.inner_text() == "Open session":
+            button.click()
+    asked = [m for m in sent_to_shell(page_board) if "openSession" in m]
+    assert len(asked) == 4 and {m["app"] for m in asked} == {"copilot"}
+
+
+@pytest.mark.parametrize(
+    "agent, label",
+    [
+        ("copilot", "What Copilot was given"),
+        ("claude", "What Claude Code was given"),
+        (None, "What the agent was given"),
+    ],
+)
+def test_the_prompt_that_was_sent_says_who_was_given_it(agent, label, built, page_board):
+    state = built["handed_off"]
+    item = state["inProgress"][0]
+    page_board.render(state)
+    page_board.page.locator('#needs [data-sent="%s"]' % item["id"]).first.click()
+    show(page_board, plan(item, status="sent", agent=agent, prompt="As it was sent.\n"))
+    seen = sheet_of(page_board)
+    assert (seen["title"], seen["label"]) == ("The prompt, as it was sent", label)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1440, 900)], ids=lambda size: "%dx%d" % size)
+def test_the_copilot_sheet_fits_the_window_with_all_it_says(size, built, open_board):
+    # What Copilot can and cannot refuse takes more words than Claude Code's line does.
+    page_board, state, failed = open_board(size), as_copilot(built["handed_off"]), []
+    item, copilot = offered(state), handoff.AGENTS["copilot"]
+    facts = [
+        ["Agent", "GitHub Copilot, in Terminal"],
+        ["Folder", "~/code/api, in a new git worktree, so your own checkout is not touched"],
+        ["May change", "Files in that folder. %s %s" % (copilot["modes"][""], copilot["guard"])],
+        ["Reports back", "In its session. The item moves to In progress."],
+    ]
+    for theme in config.THEMES:
+        page_board.render(dict(state, board=dict(state["board"], theme=theme)))
+        hand(page_board, item)
+        show(page_board, plan(item, agent="copilot", facts=facts))
+        assert sheet_of(page_board)["title"] == "Hand off to Copilot"
+        placed = page_board.page.evaluate(PLACED)
+        failed += ["%s (%s)" % (line, theme) for line in faults(placed)]
+        picture(page_board, "sheet-copilot", size, theme)
+        page_board.page.locator("#sheet-cancel").click()
+    assert not failed, "layout of the Copilot sheet:\n  %s" % "\n  ".join(failed)
 
 
 # Where the sheet sits.

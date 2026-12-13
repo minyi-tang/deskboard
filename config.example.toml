@@ -73,8 +73,9 @@ back_after_minutes = 30      # an item you opened returns to Needs you after thi
 
 [handoff]
 enabled = true               # offer "Hand off" on pull request items; nothing starts until you press Start in the sheet
-folders = []                 # where your repositories are checked out, such as ["~/code/website"]; folders of past Claude sessions are looked at too
+agent = "claude"             # the agent a hand-off starts on this Mac: "claude" (Claude Code) or "copilot" (the GitHub Copilot CLI)
+folders = []                 # where your repositories are checked out, such as ["~/code/website"]; folders of past Claude and Copilot sessions are looked at too
 worktree = true              # start the session in a new git worktree of the repository, so your own checkout is not touched
-permission_mode = ""         # "manual", "plan", "acceptEdits" or "auto"; empty leaves it to your own Claude Code settings
+permission_mode = ""         # "manual" or "plan", and for Claude Code also "acceptEdits" or "auto"; empty leaves it to the agent's own settings
 terminal = "Terminal"        # the app the session opens in; it must open .command files, as Terminal and iTerm do
-bin = ""                     # path to claude, when it is not on PATH
+bin = ""                     # path to claude, or to copilot when that is the agent, when it is not on PATH
