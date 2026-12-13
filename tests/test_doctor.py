@@ -5,6 +5,12 @@ import pytest
 from deskboard import cli, config, doctor
 
 MODELS = "provider   model   context\nanthropic  sonnet  200K\n"
+CONNECTORS = (
+    "Checking MCP server health…\n\n"
+    "claude.ai Notes: https://notes.example.com/mcp?key=SECRET - ✔ Connected\n"
+    "claude.ai Slack: https://mcp.slack.com/mcp - ✔ Connected\n"
+    "claude.ai Microsoft 365: https://m365.example.com/mcp - ! Needs authentication\n"
+)
 
 
 class FakeTools:
@@ -18,6 +24,7 @@ class FakeTools:
             "pi mcp list --json": (0, servers(server("gmail"), server("calendar"))),
             "claude --version": (0, "2.0.0 (Claude Code)"),
             "claude auth status": (0, '{"loggedIn": true, "email": "someone@example.com"}'),
+            "claude mcp list": (0, CONNECTORS),
         }
         self.answers.update(answers or {})
         self.missing = set(missing)
@@ -232,7 +239,13 @@ def test_with_the_claude_runner_pi_is_not_checked(folders):
     results = check(settings_for(folders, runner="claude"), tools)
     assert results["Claude Code"] == ("ok", "installed")
     assert results["Claude sign-in"] == ("ok", "signed in")
-    assert results["Connectors"][0] == "note"
+    assert results["Connector Slack"] == ("ok", "connected")
+    assert results["Connector Microsoft 365"][0] == "note"
+    assert "added but not signed in" in results["Connector Microsoft 365"][1]
+    assert results["Connector Google Calendar"][0] == "note"
+    assert "not on your Claude account" in results["Connector Google Calendar"][1]
+    assert "Connectors" not in results
+    assert "SECRET" not in json.dumps(results) and "example.com" not in json.dumps(results)
     assert "Pi" not in results and "Pi provider" not in results
     assert [c for c in tools.calls if c.startswith("pi")] == []
 
@@ -247,6 +260,26 @@ def test_claude_missing_not_starting_and_signed_out(folders):
     assert results["Claude sign-in"] == ("fix", "not signed in; run: claude auth login")
     results = check(cfg, FakeTools({"claude auth status": (None, "")}))
     assert results["Claude sign-in"][0] == "fix"
+
+
+def test_no_connected_connector_is_a_fix_and_an_unreadable_list_is_a_note(folders):
+    cfg = settings_for(folders, runner="claude")
+    listing = "claude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication\n"
+    results = check(cfg, FakeTools({"claude mcp list": (0, listing)}))
+    assert results["Connectors"] == ("fix", "none is connected, so the agent can read nothing")
+    results = check(cfg, FakeTools({"claude mcp list": (None, "")}))
+    assert results["Connectors"] == ("note", "claude could not list them; run: claude mcp list")
+    # Signed out: the list would say nothing useful, so it is not asked for.
+    tools = FakeTools({"claude auth status": (1, "")})
+    assert "Connectors" not in check(cfg, tools) and "claude mcp list" not in tools.calls
+
+
+def test_connectors_follow_claude_tools_when_it_is_set(folders):
+    mine = "mcp__claude_ai_Notes__search,mcp__claude_ai_Notes__read,mcp__bad name__x"
+    results = check(settings_for(folders, runner="claude", claude_tools=mine))
+    assert results["Connector claude_ai_Notes"] == ("ok", "connected")
+    assert results["Connector <server>"][0] == "note"
+    assert "Connector Slack" not in results
 
 
 def test_a_claude_tool_pattern_is_a_fix_and_the_account_is_never_printed(folders):
