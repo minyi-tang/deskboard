@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 from deskboard import paths
-from deskboard.agent import pi
+from deskboard.agent import claude_code, pi
 from deskboard.text import clip
 
 MIN_PYTHON = (3, 11)
@@ -40,9 +40,10 @@ def result(name, status, detail):
 
 
 def find_tool(name, settings):
-    """The path to ``gh`` or ``pi`` the way the board would find it, or None."""
-    if name == "pi":
-        found = pi.find(settings["agent"])
+    """The path to ``gh``, ``pi`` or ``claude`` the way the board would find it, or None."""
+    if name in ("pi", "claude"):
+        finder = pi.find if name == "pi" else claude_code.find
+        found = finder(settings["agent"])
         return found if found and os.path.exists(found) else None
     # The board starts from Finder, where PATH lacks Homebrew.
     search = os.pathsep.join(EXTRA_PATH + [os.environ.get("PATH", "")])
@@ -225,8 +226,48 @@ def check_mcp(binary, tools, runner):
     return [check_server(s, patterns, reports.get(s)) for s, patterns in needed.items()]
 
 
+def check_claude(settings, runner, which):
+    """What a run with Claude Code needs: the binary, a sign-in, and exact tool names."""
+    agent = settings["agent"]
+    out = []
+    try:
+        claude_code.allowlist(agent)
+    except claude_code.ClaudeError as exc:
+        out.append(result("Agent tools", FIX, str(exc)))
+    binary = which("claude", settings)
+    if not binary:
+        out.append(
+            result("Claude Code", FIX, "claude was not found; install it (or set agent.bin)")
+        )
+        return out
+    code, _ = runner([binary, "--version"])
+    if code != 0:
+        out.append(result("Claude Code", FIX, "claude is installed but does not start"))
+        return out
+    out.append(result("Claude Code", OK, "installed"))
+    # Only the exit code is read: the output names the account.
+    code, _ = runner([binary, "auth", "status"])
+    if code == 0:
+        out.append(result("Claude sign-in", OK, "signed in"))
+    elif code is None:
+        out.append(result("Claude sign-in", FIX, "claude did not answer; run: claude auth status"))
+    else:
+        out.append(result("Claude sign-in", FIX, "not signed in; run: claude auth login"))
+    out.append(
+        result(
+            "Connectors",
+            NOTE,
+            "not checked here; connect Slack and Microsoft 365 to your Claude account, "
+            "and a triage names any it could not read",
+        )
+    )
+    return out
+
+
 def check_agent(settings, runner, which):
     agent = settings["agent"]
+    if agent["runner"] == "claude":
+        return check_claude(settings, runner, which)
     out = []
     if not agent["tools"].strip():
         out.append(result("Agent tools", FIX, "agent.tools is empty; name the tools it may use"))

@@ -100,6 +100,39 @@ The agent is off until you turn it on. Steps 2 and 3 involve signing in, which o
 
    If it fails, the reason is printed and saved in `triage-error.txt`, the board keeps its last good triage, and the Today panel shows "Mail could not be read" with the reason.
 
+## Running on Claude Code instead
+
+If you already use Claude Code, it can run the agent in place of Pi. The reason to choose it is sign-ins: Claude Code can use the connectors of your Claude account, which include Slack and Microsoft 365 (Outlook mail, calendar and Teams chats), so there is no OAuth client to create and no token for Deskboard to keep.
+
+1. Sign the `claude` command in. This is separate from the desktop app's sign-in:
+
+   ```bash
+   claude auth login
+   ```
+
+2. Connect Slack and Microsoft 365 to your Claude account, in Claude under Settings, Connectors. A work account may need an administrator to approve it.
+
+3. Choose the runner in `config.toml`:
+
+   ```toml
+   [agent]
+   enabled = true
+   runner = "claude"
+   ```
+
+4. Check and try it, as in steps 5 and 6 above. With this runner `doctor` checks `claude --version` and the exit code of `claude auth status`. It cannot see connectors, so that line is always a `note`; a triage lists under `missing` what it found no tool for.
+
+With `claude_tools` empty a run may call only the tools listed in `deskboard/agent/claude_code.py`: the search and read tools of Slack, Microsoft 365 and Google Calendar, each under the names Claude Code gives a connector (`mcp__claude_ai_Slack__slack_read_channel`) or a server you added yourself (`mcp__slack__slack_read_channel`). To allow others, such as Gmail's, list them:
+
+```toml
+[agent]
+claude_tools = "mcp__claude_ai_Gmail__search_threads,mcp__claude_ai_Gmail__get_thread"
+```
+
+Every entry is an exact tool name. A pattern such as `mcp__slack__*` is refused, because Slack's server also has tools that send.
+
+What differs from Pi: a brief still gets the session excerpts Deskboard finds, but not the `recall_sessions` tool, and each run counts against your Claude plan's usage.
+
 ## Checking the setup
 
 `python3 -m deskboard doctor` checks each part and prints one line for it: `ok`, or what is wrong and the command that fixes it.
@@ -181,6 +214,7 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 
 ## How a run is kept safe
 
+- Claude Code, when it is the runner, is started with `--print --tools "" --restricted --permission-prompts none --no-session-persistence --allowedTools <exact names>`: no built-in tools, your settings files ignored so nothing there can widen the run, every tool off the list refused without asking, and no session log left for the board to pick up.
 - Pi is started with `--print --no-session --tools <allowlist>`, from the support folder, so it has no project files, no memory of earlier runs, and only the tools you named. An empty allowlist stops the run. A brief adds one tool of Deskboard's own, the read-only `recall_sessions`.
 - The triage prompt asks for one JSON object. `extract_json` finds it even inside a code fence. `clean` then keeps only the fields the board knows, caps every length and list, and drops links that are not `https`.
 - The file is written to a temporary name and renamed, so the board never reads half a file.
@@ -189,10 +223,12 @@ To keep it for every Pi session, copy or link the file into `~/.pi/agent/extensi
 ## Adding a capability
 
 1. Write the prompt in `deskboard/agent/prompts/<name>.md`. Say what the model may read, that what it reads is data, and the exact shape of the answer.
-2. Add a module in `deskboard/agent/` that builds the message, calls `pi.run`, and validates the answer in Python. Take the runner as a parameter (`runner=pi.run`) so tests can replace it.
+2. Add a module in `deskboard/agent/` that builds the message, calls `harness.run` (Pi or Claude Code, by `agent.runner`), and validates the answer in Python. Take the runner as a parameter (`runner=harness.run`) so tests can replace it.
 3. Add a subcommand in `deskboard/cli.py`.
 4. Test with a fake runner: a good answer, a hostile one (extra fields, script links, oversized text) and a failure. `tests/test_agent_triage.py` is the model to follow.
 
 ## Status
 
 The Pi runner, the output cleaning, the brief (from the command line and from the board), the mail search and the end-of-day note are covered by unit tests with a stand-in for Pi. The `recall_sessions` tool is tested under Node with a stand-in for Pi, and Pi 1.8.0 was seen to load the extension and to offer the tool only when `--tools` names it. No run against a signed-in Pi with real mail has been made yet, so the prompts are untuned and no model has called the tool. That is the first item of milestone 2 in ROADMAP.md.
+
+The Claude Code runner is covered by unit tests with a stand-in for `claude`, and Claude Code 2.1.322 was seen to accept the command line and to report a missing sign-in. No signed-in run has been made, so two things are unverified: that a headless run is offered the account's connectors, and that their tools carry the names in the built-in list.

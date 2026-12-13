@@ -23,7 +23,7 @@ import tempfile
 import time
 
 from deskboard import paths, recall
-from deskboard.agent import pi
+from deskboard.agent import harness, pi
 from deskboard.sources.triage import redact
 from deskboard.text import clip
 
@@ -64,7 +64,7 @@ def message_for(subject, sessions, detail=""):
     return "\n".join(lines)
 
 
-def run(subject, config, now=None, runner=pi.run, config_path=None, detail=""):
+def run(subject, config, now=None, runner=harness.run, config_path=None, detail=""):
     """The brief as text. Raises pi.PiError when the agent cannot run.
 
     ``config_path`` is the config file in use when it is not the default one, so
@@ -131,7 +131,7 @@ def keep(item_id, text, now):
     os.replace(tmp, cache_path(item_id))
 
 
-def for_item(item_id, config, items, now=None, runner=pi.run, config_path=None):
+def for_item(item_id, config, items, now=None, runner=harness.run, config_path=None):
     """The brief for one Needs you item, as ``{id, status, text}``. Never raises.
 
     ``items`` returns the board's current ``needsYou`` list; it is called only
