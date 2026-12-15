@@ -400,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let id = body["sentPrompt"] as? String { showHandOff(id, "--sent") }
         if let id = body["seeResult"] as? String { showHandOff(id, "--result") }
         if let item = body["closeResult"] as? [String: Any] { closeResult(item) }
+        if let post = body["postResult"] as? [String: Any] { postResult(post) }
         if let start = body["startHandOff"] as? [String: Any] { startHandOff(start) }
         if let rendered = body["rendered"] as? [String: Any] {
             var record = rendered
@@ -542,6 +543,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if let prompt = found?["prompt"] as? String { answer["prompt"] = prompt }
                 if let comment = found?["comment"] as? String { answer["comment"] = comment }
                 if let cut = found?["cut"] as? Bool { answer["cut"] = cut }
+                // Where a comment would be posted, and what to say when it was sent before.
+                if let to = found?["to"] as? String { answer["to"] = to }
+                if let posted = found?["posted"] as? String { answer["posted"] = posted }
                 // Which agent the hand-off starts, as one of two fixed words: the sheet names it.
                 if let agent = found?["agent"] as? String, ["claude", "copilot"].contains(agent) {
                     answer["agent"] = agent
@@ -576,6 +580,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 answer["text"] = found?["text"] as? String ?? ""
             }
             self.tellPage("handoffStarted", answer)
+            if self.collecting { self.collectAgain = true } else { self.refresh() }
+        }
+    }
+
+    // "Post to GitHub" in the result sheet: the only message that sends anything off this Mac. The id
+    // is a token and goes on the command line; the comment is the user's text, as the sheet showed it,
+    // and goes to the command's standard input, never into an argument. `launch --post` finds the item
+    // again, posts only for one that shows a result with a drafted comment, and posts a result's
+    // comment once. It shares the one-at-a-time rule of a start, and the board is collected after it.
+    // The sheet waits for an answer. When Python gave none, whether the comment went out is not known,
+    // and the page is told exactly that, so it does not offer to post again.
+    private func postResult(_ post: [String: Any]) {
+        guard let id = post["id"] as? String, isToken(id) else { return }
+        guard let words = post["text"] as? String, let text = words.data(using: .utf8),
+              text.count <= 240_000, !handingOff else {
+            let why = handingOff ? "Something else is being started or posted. Try again in a moment."
+                                 : "The comment is too long to post."
+            tellPage("resultPosted", ["id": id, "status": "error", "text": why])
+            return
+        }
+        handingOff = true
+        launch(["--item", id, "--post"], input: text) { [weak self] found in
+            guard let self = self else { return }
+            self.handingOff = false
+            var answer: [String: Any] = ["id": id, "status": "unknown", "text": ""]
+            if found?["id"] as? String == id, let status = found?["status"] as? String {
+                answer["status"] = status
+                answer["text"] = found?["text"] as? String ?? ""
+            }
+            self.tellPage("resultPosted", answer)
             if self.collecting { self.collectAgain = true } else { self.refresh() }
         }
     }
@@ -617,7 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // Calls one of the page's own functions with one JSON value.
     private func tellPage(_ function: String, _ value: [String: Any]) {
-        guard ["showHandoff", "handoffStarted"].contains(function),
+        guard ["showHandoff", "handoffStarted", "resultPosted"].contains(function),
               let payload = try? JSONSerialization.data(withJSONObject: value),
               let json = String(data: payload, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.\(function)(\(json))", completionHandler: nil)

@@ -56,6 +56,7 @@ WHY = {
     "ended": "the agent's session ended",
     "result": "the agent left a result",
     "closed": "you closed the agent's result",
+    "posted": "you posted the agent's comment",
 }
 # The first word of a commit for each of them.
 VERBS = {
@@ -71,13 +72,14 @@ VERBS = {
     "ended": "Back",
     "result": "Back",
     "closed": "Closed",
+    "posted": "Posted",
 }
 # What became of a hand-off, as deskboard.handoff tells it: the agent still has the item, or
 # it finished, or its session ended before that, or it is over and left a result to read.
 WORKING, FINISHED, ENDED, RESULT = "working", "finished", "ended", "result"
 # Why a line is done by the user's own hand. Such a line stays done while its source lists
 # the item unchanged; a line that is done for any other reason is back when it is listed.
-KEPT = ("closed",)
+KEPT = ("closed", "posted")
 # The mark of a line with nothing about it that could change.
 UNMARKED = token()
 TITLE_CHARS = 160
@@ -557,25 +559,26 @@ def handed(support, item_id, mark, title, kind, now, git=True):
     return True
 
 
-def closed(support, item_id, mark, now, git=True):
+def closed(support, item_id, mark, now, git=True, why="closed"):
     """The user read what an agent left for an item and closed it: its line becomes ``[x]``.
 
-    Only a line that says the agent left a result can be closed. Raises
-    ValueError for anything the board never hands out. Returns False when
-    today's file has no such line: the item left, or changed since the page
-    drew it.
+    ``why`` is ``closed``, or ``posted`` when they posted the comment it
+    drafted. Only a line that says the agent left a result can be closed.
+    Raises ValueError for anything the board never hands out. Returns False
+    when today's file has no such line: the item left, or changed since the
+    page drew it.
     """
-    if not (is_token(item_id) and is_token(mark)):
+    if not (is_token(item_id) and is_token(mark)) or why not in KEPT:
         raise ValueError("not an item of the board")
     with locked(support, wait=3.0):
         day, entries, _ = start(support, now)
         entry = entries.get(item_id)
         if not entry or entry["state"] != OPEN or entry["why"] != RESULT or entry["mark"] != mark:
             return False
-        entries[item_id] = dict(entry, state=DONE, at=int(now), why="closed")
+        entries[item_id] = dict(entry, state=DONE, at=int(now), why=why)
         write(support, day, fit(entries))
         if git:
-            commit(support, message(day, [("closed", entry["title"])]))
+            commit(support, message(day, [(why, entry["title"])]))
     return True
 
 

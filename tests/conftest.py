@@ -11,6 +11,7 @@ from deskboard import config, handoff
 NOW = 1_800_000_000.0
 # The real ones, for the tests of these two functions themselves.
 OPEN_TERMINAL, FIND_CLAUDE = handoff.open_terminal, handoff.find_binary
+FIND_GH = handoff.find_gh
 
 
 def iso(ts):
@@ -77,6 +78,8 @@ def no_real_agent(monkeypatch):
 
     monkeypatch.setattr(handoff, "open_terminal", refuse)
     monkeypatch.setattr(handoff, "find_binary", stand_in_only)
+    # Posting runs gh. A test that posts names its own stand-in; the real one is never found.
+    monkeypatch.setattr(handoff, "find_gh", lambda: None)
 
 
 def event(ts, kind, agent=None, **data):

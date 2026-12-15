@@ -26,11 +26,14 @@
     launch --item <id> --start   start that hand-off, with the prompt read from standard input
     launch --item <id> --sent    print what a hand-off was started with
     launch --item <id> --result  print what the agent of a hand-off left: its summary and its draft
+    launch --item <id> --post    post the comment read from standard input on the item's pull request
 
 The Mac shell runs ``collect`` every few seconds, ``triage`` on a timer and
 ``note`` when a collect says one is due. ``launch --start`` is the only command
 that starts an agent which may change files, and the shell runs it only for a
-click on "Start in Terminal".
+click on "Start in Terminal". ``launch --post`` is the only command that sends
+anything off this Mac, and the shell runs it only for a click on "Post to
+GitHub", with the comment the sheet showed.
 """
 
 import argparse
@@ -150,6 +153,14 @@ def parser():
         const="result",
         help="print what the agent of the item's hand-off left for the board, as JSON",
     )
+    how.add_argument(
+        "--post",
+        dest="how",
+        action="store_const",
+        const="post",
+        help="post the comment read from standard input on the item's pull request, with gh; "
+        "only for an item that shows a result with a drafted comment; prints JSON",
+    )
     la.set_defaults(how="print")
     return p
 
@@ -169,6 +180,16 @@ def run_launch(item_id, how, settings, warnings):
         found = handoff.left(item_id)
         json.dump(found, sys.stdout)
         return 0 if found["status"] == "result" else 1
+    if how == "post":
+        # The comment as the user confirmed it. Bytes that are not text are not posted.
+        raw = sys.stdin.buffer.read(handoff.POST_CHARS * 4 + 1)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = ""
+        found = handoff.post(item_id, text, settings, items)
+        json.dump(found, sys.stdout)
+        return 0 if found["status"] == "posted" else 1
     if how == "start":
         # The prompt as the user left it. It arrives here and never on a command line.
         raw = sys.stdin.buffer.read(handoff.PROMPT_CHARS * 4 + 1)

@@ -6,6 +6,7 @@ given, and in place of a terminal the hand-off's own script is run directly. The
 repository, the pull requests and the people are made up.
 """
 
+import copy
 import io
 import json
 import os
@@ -708,10 +709,13 @@ def test_what_a_hand_off_keeps_is_the_users_only(cfg, support):
         "kind",
         "folder",
         "repo",
+        "owner",
+        "number",
         "startedAt",
         "title",
     }
     assert (record["agent"], record["repo"]) == ("claude", "website")
+    assert (record["owner"], record["number"]) == ("acme", 12)
 
 
 def test_the_terminal_is_given_the_script_and_the_app_and_nothing_else(cfg, support):
@@ -1183,8 +1187,22 @@ def test_a_record_is_read_back_clean(support):
             "title": "a b",
             "folder": "",
             "repo": "",
+            "owner": "",
+            "number": 0,
         }
     }
+    # The pull request is an owner and a whole number, or it is not known.
+    for owner, number, read in (
+        ("acme", 12, ("acme", 12)),
+        ("acme", "12", ("acme", 0)),
+        ("acme", True, ("acme", 0)),
+        ("acme", 1.5, ("acme", 0)),
+        (["acme"], 12, ("", 12)),
+    ):
+        with open(os.path.join(folder, "1" * 16 + ".json"), "w") as f:
+            json.dump(dict(kept_record, owner=owner, number=number), f)
+        record = handoff.records(support)["1" * 16]
+        assert (record["owner"], record["number"]) == read
     for agent, read in (
         ("copilot", "copilot"),
         ("claude", "claude"),
@@ -1981,6 +1999,7 @@ SUMMARY = (
     "Left for you: push the branch deskboard-11111111."
 )
 COMMENT = "The failing check was a stale fixture. It is rebuilt, and the tests pass locally."
+NO_GH = "Nowhere: gh was not found on this Mac. Copy the comment instead."
 
 
 def leave(support, item, text=RESULT, at=NOW + 85):
@@ -2538,13 +2557,17 @@ def test_the_sheet_is_given_the_summary_and_the_draft_as_they_were_read(
             ["Agent", "Claude Code"],
             ["Written", "Jan 15, 08:01"],
             ["Summary", SUMMARY],
+            # No test finds the real gh, so by default there is nowhere to post to.
+            ["Posts to", NO_GH],
         ],
         "comment": COMMENT,
         "cut": False,
+        "to": "",
+        "posted": "",
     }
     leave(support, item, "## Comment\nOnly a draft.\n")
     found = handoff.left(item["id"])
-    assert found["facts"][-1] == ["Summary", "It left no summary."]
+    assert found["facts"][2] == ["Summary", "It left no summary."]
     assert found["comment"] == "Only a draft."
     leave(support, item, "## Summary\nNothing to say on the pull request.\n")
     assert handoff.left(item["id"])["comment"] == ""
@@ -2553,7 +2576,7 @@ def test_the_sheet_is_given_the_summary_and_the_draft_as_they_were_read(
     markup = "<img src=x onerror=alert(1)> [x](javascript:alert(1))"
     leave(support, item, "## Summary\n%s\n## Comment\n%s\n" % (markup, markup))
     found = handoff.left(item["id"])
-    assert found["facts"][-1] == ["Summary", markup] and found["comment"] == markup
+    assert found["facts"][2] == ["Summary", markup] and found["comment"] == markup
 
 
 def test_a_result_sheet_that_goes_wrong_says_why_and_never_raises(cfg, support, monkeypatch):
@@ -2590,7 +2613,18 @@ def test_launch_result_prints_what_the_sheet_is_given(
     leave(support, item, at=time.time() + 5)
     assert cli.main(asked) == 0
     found = json.loads(capsys.readouterr().out)
-    assert set(found) == {"id", "status", "text", "title", "agent", "facts", "comment", "cut"}
+    assert set(found) == {
+        "id",
+        "status",
+        "text",
+        "title",
+        "agent",
+        "facts",
+        "comment",
+        "cut",
+        "to",
+        "posted",
+    }
     assert (found["status"], found["comment"]) == ("result", COMMENT)
     for bad in ("nope", "../x", ""):
         assert cli.main(["--config", config_file, "launch", "--item", bad, "--result"]) == 1
@@ -2655,3 +2689,424 @@ def test_a_result_is_kept_in_the_journals_own_history(cfg, support, checkout, pr
         ["git", "-C", folder, "remote"], check=True, capture_output=True, text=True, timeout=30
     ).stdout
     assert remotes == ""
+
+
+# Posting: the comment the user confirmed goes to GitHub, through gh, once.
+
+LINK = "https://github.com/acme/website/pull/12#issuecomment-99"
+CONFIRMED = (
+    "-F is how this starts, and --body evil is only words.\n"
+    "\n"
+    "    $(touch pwned) `touch pwned` ; touch pwned & 'quoted' \"too\" \\\n"
+    "\tA tab, an emoji \U0001f468‍\U0001f469‍\U0001f467 and a last line."
+)
+
+
+def gh_stand_in(tmp_path, body="echo '%s'" % LINK):
+    """A script in place of gh: it writes down its arguments and what it read, and counts its runs."""
+    out = tmp_path / "gh-ran"
+    out.mkdir(exist_ok=True)
+    path = tmp_path / "bin" / "gh"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        "#!/bin/sh\nout='%s'\n: > \"$out/args\"\n"
+        'for a in "$@"; do printf \'%%s\\0\' "$a" >> "$out/args"; done\n'
+        'cat > "$out/stdin"\necho run >> "$out/runs"\n%s\n' % (out, body)
+    )
+    path.chmod(0o755)
+    return {"bin": str(path), "out": out}
+
+
+@pytest.fixture
+def gh(tmp_path):
+    return gh_stand_in(tmp_path)
+
+
+def runs(gh):
+    """How many times the stand-in for gh ran."""
+    try:
+        return len((gh["out"] / "runs").read_text().split())
+    except OSError:
+        return 0
+
+
+def came_back(cfg, support, checkout, projects, text=RESULT):
+    """One failing pull request whose agent finished and left ``text``: the item as it is back."""
+    item = handed_and_finished(cfg, support, checkout, projects)
+    leave(support, item, text)
+    (back,) = board.build_state(cfg, now=NOW + 100)["needsYou"]
+    assert back["handedOff"]["state"] == "result"
+    return back
+
+
+def posting(cfg, item, words, gh, now=NOW + 120, **more):
+    asked = dict({"gh": gh["bin"] if gh else None}, **more)
+    return handoff.post(item["id"], words, cfg, lambda: needs(cfg, now), now, **asked)
+
+
+def posted_text(support, item):
+    with open(handoff.posted_path(support, item["id"]), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_posting_gives_gh_the_confirmed_words_on_its_standard_input(
+    cfg, support, checkout, projects, gh, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    item = came_back(cfg, support, checkout, projects)
+    found = posting(cfg, item, CONFIRMED, gh)
+    assert found == {"id": item["id"], "status": "posted", "text": "Posted on acme/website#12."}
+    # gh is told the pull request by its number and repository, and reads the words: they
+    # are no argument, and no shell ever sees them.
+    args = (gh["out"] / "args").read_bytes().decode("utf-8").split("\0")[:-1]
+    assert args == ["pr", "comment", "12", "--repo", "acme/website", "--body-file", "-"]
+    assert (gh["out"] / "stdin").read_bytes().decode("utf-8") == CONFIRMED + "\n"
+    assert runs(gh) == 1
+    assert not os.path.exists(tmp_path / "pwned") and not os.path.exists("pwned")
+    # The item is done, and says why.
+    assert (
+        "- [x] Checks are failing: Add a price cache (08:02, you posted the agent's comment)"
+        in (file_text(support))
+    )
+    state = board.build_state(cfg, now=NOW + 130)
+    assert state["needsYou"] == [] and state["inProgress"] == []
+    # What was posted is kept, for the user only, outside the folder the agent was let into.
+    kept_at = handoff.posted_path(support, item["id"])
+    assert kept_at == os.path.join(journal.folder_of(support), "posted", item["id"] + ".md")
+    assert posted_text(support, item) == (
+        "<!-- posted to acme/website#12 on 2027-01-15 08:02: %s -->\n\n%s\n" % (LINK, CONFIRMED)
+    )
+    assert stat.S_IMODE(os.stat(kept_at).st_mode) == 0o600
+    assert os.listdir(into(support, item)) == ["result.md"]
+
+
+def test_a_second_post_of_the_same_result_sends_nothing(cfg, support, checkout, projects, gh):
+    item = came_back(cfg, support, checkout, projects)
+    assert posting(cfg, item, COMMENT, gh)["status"] == "posted"
+    # The second click: the item is done, so there is nothing to post for.
+    again = posting(cfg, item, COMMENT, gh, now=NOW + 121)
+    assert (again["status"], runs(gh)) == ("gone", 1)
+    assert again["text"] == "This item has no result waiting any more, so nothing was posted."
+    # Even with its line back as it was, the same result is not posted twice: what was
+    # sent is on file, and it is newer than the result.
+    journal.write(support, TODAY, {item["id"]: entry_of(item, journal.OPEN, "result")})
+    again = posting(cfg, item, COMMENT, gh, now=NOW + 130)
+    assert (again["status"], runs(gh)) == ("already", 1)
+    assert again["text"] == "This comment was posted on Jan 15, 08:02."
+    seen = handoff.left(item["id"])
+    assert (seen["to"], seen["posted"]) == ("", "This comment was posted on Jan 15, 08:02.")
+    assert [label for label, _ in seen["facts"]] == ["Agent", "Written", "Summary"]
+    # A result the agent wrote after that is a new one, with a comment of its own to post.
+    leave(support, item, at=NOW + 500)
+    assert posting(cfg, item, "A second comment.", gh, now=NOW + 600)["status"] == "posted"
+    assert runs(gh) == 2
+    assert posted_text(support, item).endswith("-->\n\nA second comment.\n")
+
+
+def test_when_github_says_no_nothing_is_kept_and_it_can_be_tried_again(
+    cfg, support, checkout, projects, tmp_path
+):
+    item = came_back(cfg, support, checkout, projects)
+    refusing = gh_stand_in(tmp_path, "echo 'HTTP 403: no \x1b[31mwrite\x1b[0m access' >&2\nexit 1")
+    found = posting(cfg, item, COMMENT, refusing)
+    assert found["status"] == "error"
+    assert found["text"] == "GitHub did not take the comment: HTTP 403: no [31mwrite [0m access"
+    assert not os.path.exists(handoff.posted_path(support, item["id"]))
+    (still,) = board.build_state(cfg, now=NOW + 130)["needsYou"]
+    assert still["handedOff"]["state"] == "result"
+    assert "- [ ] Checks are failing: Add a price cache (08:01, the agent left a result)" in (
+        file_text(support)
+    )
+    working = gh_stand_in(tmp_path)
+    assert posting(cfg, item, COMMENT, working, now=NOW + 140)["status"] == "posted"
+
+
+def test_a_post_that_did_not_report_back_is_never_sent_again(
+    cfg, support, checkout, projects, gh, monkeypatch
+):
+    item = came_back(cfg, support, checkout, projects)
+    asked = []
+
+    def silent(args, **how):
+        asked.append((args, how["input"], how["timeout"]))
+        # gh is run with nobody to ask, and with no shell.
+        assert how["env"]["GH_PROMPT_DISABLED"] == "1" and not how.get("shell")
+        raise subprocess.TimeoutExpired(args, how["timeout"])
+
+    found = posting(cfg, item, COMMENT, gh, runner=silent)
+    assert found["status"] == "unknown"
+    assert found["text"] == (
+        "gh did not answer in 30 seconds, so it is not known whether the comment was posted. "
+        "Look at the pull request before you post it again."
+    )
+    assert asked == [
+        (
+            [gh["bin"], "pr", "comment", "12", "--repo", "acme/website", "--body-file", "-"],
+            (COMMENT + "\n").encode("utf-8"),
+            30,
+        )
+    ]
+    # What may have gone out is on file, marked as not confirmed, and the item is still there.
+    assert posted_text(support, item) == (
+        "<!-- posting to acme/website#12 on 2027-01-15 08:02, not confirmed -->\n\n%s\n" % COMMENT
+    )
+    (still,) = board.build_state(cfg, now=NOW + 130)["needsYou"]
+    assert still["handedOff"]["state"] == "result"
+    again = posting(cfg, item, COMMENT, gh, now=NOW + 140)
+    words = (
+        "A post of this comment was started on Jan 15, 08:02 and did not report back. It may "
+        "be on the pull request already: look there before you post it by hand."
+    )
+    assert (again["status"], again["text"], runs(gh)) == ("already", words, 0)
+    monkeypatch.setattr(handoff, "find_gh", lambda: gh["bin"])
+    seen = handoff.left(item["id"])
+    assert (seen["to"], seen["posted"]) == ("", words)
+    # The user can still close it by hand.
+    assert closing(support, still, NOW + 150) is True
+
+
+def test_gh_that_cannot_be_run_posts_nothing(cfg, support, checkout, projects, tmp_path):
+    item = came_back(cfg, support, checkout, projects)
+    found = posting(cfg, item, COMMENT, {"bin": str(tmp_path / "no-such-gh")})
+    assert found["status"] == "error"
+    assert found["text"].startswith("gh could not be run, so nothing was posted: ")
+    assert not os.path.exists(handoff.posted_path(support, item["id"]))
+    # With no gh at all, the sheet says so before anyone presses Post.
+    found = posting(cfg, item, COMMENT, None)
+    assert (found["status"], found["text"]) == (
+        "error",
+        "gh was not found on this Mac, so nothing was posted. Copy the comment instead.",
+    )
+    seen = handoff.left(item["id"])
+    assert (seen["to"], seen["facts"][-1]) == ("", ["Posts to", NO_GH])
+
+
+@pytest.mark.parametrize(
+    "words, why",
+    [
+        ("", "The comment is empty, so nothing was posted."),
+        (" \n\t\n ", "The comment is empty, so nothing was posted."),
+        (None, "The comment is empty, so nothing was posted."),
+        (b"bytes", "The comment is empty, so nothing was posted."),
+        ("x" * 60001, "The comment is longer than 60000 characters, so nothing was posted."),
+        ("a\x00b", "The comment has control characters in it, so nothing was posted."),
+        ("a\x1b[31mb", "The comment has control characters in it, so nothing was posted."),
+        ("a\x7fb", "The comment has control characters in it, so nothing was posted."),
+        ("a\x9bb", "The comment has control characters in it, so nothing was posted."),
+    ],
+    ids=["empty", "blank", "none", "bytes", "long", "nul", "escape", "delete", "c1"],
+)
+def test_a_comment_that_cannot_be_posted_as_it_stands_is_refused_whole(
+    words, why, cfg, support, checkout, projects, gh
+):
+    item = came_back(cfg, support, checkout, projects)
+    found = posting(cfg, item, words, gh)
+    # Never cut, never cleaned up and sent: the words that go out are the words that were read.
+    assert (found["status"], found["text"], runs(gh)) == ("error", why, 0)
+    assert not os.path.exists(handoff.posted_path(support, item["id"]))
+
+
+def test_the_words_are_posted_as_they_were_confirmed():
+    assert handoff.clean_comment("\r\n\r\n  First.  \r\n\r\n\tSecond ‮\r\n\n\n") == (
+        "  First.  \n\n\tSecond ‮\n"
+    )
+    assert handoff.clean_comment(CONFIRMED) == CONFIRMED + "\n"
+    assert handoff.clean_comment("x" * 60000) == "x" * 60000 + "\n"
+
+
+def test_only_an_item_that_shows_a_result_with_a_draft_is_posted_for(
+    cfg, support, checkout, projects, gh
+):
+    github(support, failing=[pr("Add a price cache")])
+    (item,) = needs(cfg)
+    # Never handed off.
+    assert posting(cfg, item, COMMENT, gh)["status"] == "gone"
+    assert started(cfg, item)["status"] == "ok"
+    # With its agent still at work, even if a result file is there already.
+    leave(support, item)
+    session_log(projects, checkout, WORKING)
+    assert posting(cfg, item, COMMENT, gh)["status"] == "gone"
+    # Back, with a result that drafted nothing.
+    session_log(projects, checkout, FINISHED)
+    leave(support, item, "## Summary\nNothing to say on the pull request.\n")
+    found = posting(cfg, item, COMMENT, gh)
+    assert (found["status"], found["text"]) == ("gone", "No drafted comment is kept for this item.")
+    for bad in ("nope", "../x", "", None, "1" * 15, "g" * 16):
+        found = handoff.post(bad, COMMENT, cfg, lambda: needs(cfg), NOW, gh=gh["bin"])
+        assert found == {"id": "", "status": "error", "text": "That is not an item on the board."}
+    assert handoff.post("f" * 16, COMMENT, cfg, lambda: needs(cfg), NOW, gh=gh["bin"])[
+        "status"
+    ] == ("gone")
+    assert runs(gh) == 0 and not os.path.exists(os.path.join(journal.folder_of(support), "posted"))
+
+
+def test_nothing_is_posted_while_hand_off_or_the_journal_is_off(
+    cfg, support, checkout, projects, gh
+):
+    item = came_back(cfg, support, checkout, projects)
+    for block in ("handoff", "journal"):
+        off = copy.deepcopy(cfg)
+        off[block]["enabled"] = False
+        found = handoff.post(item["id"], COMMENT, off, lambda: needs(cfg), NOW + 120, gh=gh["bin"])
+        assert (found["status"], found["text"]) == (
+            "off",
+            "Hand off is off, so nothing was posted.",
+        )
+    assert runs(gh) == 0
+
+
+def test_a_comment_goes_only_to_the_pull_request_that_was_handed_off(
+    cfg, support, checkout, projects, gh, monkeypatch
+):
+    item = came_back(cfg, support, checkout, projects)
+    monkeypatch.setattr(handoff, "find_gh", lambda: gh["bin"])
+    seen = handoff.left(item["id"])
+    assert seen["to"] == "acme/website#12" and seen["posted"] == ""
+    assert seen["facts"][-1] == [
+        "Posts to",
+        "acme/website#12, as a comment from your GitHub account",
+    ]
+    kept_at = os.path.join(handoff.folder_of(support), item["id"] + ".json")
+    with open(kept_at) as f:
+        record = json.load(f)
+    wrong = "This is not the pull request the item was handed off for, so nothing was posted."
+    for changed in ({"number": 13}, {"owner": "evil"}, {"repo": "other"}):
+        with open(kept_at, "w") as f:
+            json.dump(dict(record, **changed), f)
+        found = posting(cfg, item, COMMENT, gh)
+        assert (found["status"], found["text"]) == ("error", wrong)
+    # A record from before a result could be posted names no pull request.
+    old = {k: v for k, v in record.items() if k not in ("owner", "number")}
+    with open(kept_at, "w") as f:
+        json.dump(old, f)
+    assert posting(cfg, item, COMMENT, gh)["status"] == "error"
+    seen = handoff.left(item["id"])
+    assert seen["to"] == ""
+    assert seen["facts"][-1] == ["Posts to", "Nowhere: the board does not know its pull request."]
+    assert runs(gh) == 0
+    # A result with no draft has nothing to post, and the sheet says nothing about posting.
+    with open(kept_at, "w") as f:
+        json.dump(record, f)
+    leave(support, item, "## Summary\nNothing to say.\n")
+    seen = handoff.left(item["id"])
+    assert seen["to"] == "" and [label for label, _ in seen["facts"]][-1] == "Summary"
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        "",
+        "done",
+        "https://github.com/evil/website/pull/12#issuecomment-5",
+        "https://github.com/acme/website/pull/13#issuecomment-5",
+        "https://github.com/acme/website/pull/12#issuecomment-5x",
+        "https://evil.example/acme/website/pull/12#issuecomment-5",
+    ],
+)
+def test_a_link_gh_prints_is_kept_only_when_it_is_a_comment_on_that_pull_request(
+    printed, cfg, support, checkout, projects, tmp_path
+):
+    item = came_back(cfg, support, checkout, projects)
+    odd = gh_stand_in(tmp_path, "echo '%s'" % printed)
+    assert posting(cfg, item, COMMENT, odd)["status"] == "posted"
+    assert posted_text(support, item) == (
+        "<!-- posted to acme/website#12 on 2027-01-15 08:02 -->\n\n%s\n" % COMMENT
+    )
+
+
+def test_one_thing_is_started_or_posted_at_a_time(cfg, support, checkout, projects, gh):
+    item = came_back(cfg, support, checkout, projects)
+    with handoff.starting(support) as alone:
+        assert alone
+        found = posting(cfg, item, COMMENT, gh)
+    assert (found["status"], runs(gh)) == ("error", 0)
+    assert found["text"] == "Something else is being started or posted. Try again in a moment."
+
+
+def test_a_posted_item_stays_done_like_a_closed_one(cfg, support, checkout, projects, gh):
+    item = came_back(cfg, support, checkout, projects)
+    assert posting(cfg, item, COMMENT, gh)["status"] == "posted"
+    # GitHub lists the pull request the next day too: the item does not come back.
+    tomorrow = NOW + 86400
+    github(support, failing=[pr("Add a price cache")], at=tomorrow)
+    state = board.build_state(cfg, now=tomorrow)
+    assert state["needsYou"] == [] and state["inProgress"] == []
+    assert "you posted the agent's comment" in file_text(support, "2027-01-16")
+    with pytest.raises(ValueError):
+        journal.closed(support, item["id"], item["mark"], NOW, git=False, why="gone")
+    assert journal.message(TODAY, [("posted", item["title"])]).startswith("Posted: Checks are")
+
+
+@needs_git
+def test_what_was_posted_is_kept_in_the_journals_own_history(cfg, support, checkout, projects, gh):
+    cfg["journal"]["git"] = True
+    item = came_back(cfg, support, checkout, projects)
+    assert posting(cfg, item, COMMENT, gh)["status"] == "posted"
+    log = subprocess.run(
+        ["git", "-C", journal.folder_of(support), "log", "--name-only", "--format=%s", "-1"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
+    assert log.startswith("Posted: Checks are failing: Add a price cache")
+    assert "posted/%s.md" % item["id"] in log
+
+
+def test_launch_post_is_what_the_post_button_runs(
+    config_file, support, checkout, projects, capsys, monkeypatch, gh
+):
+    github(support, failing=[pr("Add a price cache")], at=time.time())
+    (item,) = collected(config_file, capsys)["needsYou"]
+    post = ["--config", config_file, "launch", "--item", item["id"], "--post"]
+    monkeypatch.setattr(handoff, "find_gh", lambda: gh["bin"])
+    # Nothing came back yet, so there is nothing to post for.
+    typed(monkeypatch, COMMENT)
+    assert cli.main(post) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "gone"
+    typed(monkeypatch, "Fix it.")
+    monkeypatch.setattr(handoff, "open_terminal", left_open)
+    assert cli.main(["--config", config_file, "launch", "--item", item["id"], "--start"]) == 0
+    capsys.readouterr()
+    with open(os.path.join(handoff.folder_of(support), started_session(support, item)), "w"):
+        pass
+    leave(support, item, at=time.time() + 5)
+    # Bytes that are not text are not posted.
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"caf\xe9 \xff")))
+    assert cli.main(post) == 1
+    found = json.loads(capsys.readouterr().out)
+    assert (found["status"], found["text"]) == (
+        "error",
+        "The comment is empty, so nothing was posted.",
+    )
+    assert runs(gh) == 0
+    typed(monkeypatch, "Café: " + COMMENT)
+    assert cli.main(post) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found == {"id": item["id"], "status": "posted", "text": "Posted on acme/website#12."}
+    assert (gh["out"] / "stdin").read_bytes().decode("utf-8") == "Café: " + COMMENT + "\n"
+    state = collected(config_file, capsys)
+    assert state["needsYou"] == [] and state["inProgress"] == []
+    typed(monkeypatch, COMMENT)
+    assert cli.main(post) == 1
+    assert runs(gh) == 1
+    capsys.readouterr()
+    for bad in ("nope", "../x", ""):
+        typed(monkeypatch, COMMENT)
+        assert cli.main(["--config", config_file, "launch", "--item", bad, "--post"]) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "error"
+
+
+def test_the_real_gh_is_looked_for_where_homebrew_puts_it(monkeypatch, tmp_path):
+    from tests.conftest import FIND_GH
+
+    asked = []
+
+    def which(name, path=None):
+        asked.append((name, path))
+        return None
+
+    monkeypatch.setattr(handoff.shutil, "which", which)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert FIND_GH() is None
+    assert asked == [("gh", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")]
