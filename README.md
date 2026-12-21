@@ -44,7 +44,7 @@ Needs macOS 13 or newer, the Xcode command line tools, Python 3.11 or newer on y
 open build/Deskboard.app
 ```
 
-The board sits just above the desktop icons, on every Space. Its menu bar item refreshes, runs the triage, hides the board or quits.
+The board sits just above the desktop icons, on every Space. Its menu bar item refreshes, runs the triage, hides the board, refits it to the screen or quits. The board fits the screen it is on, and stacks its panels on a display turned on its side; see [docs/customization.md](docs/customization.md#screens).
 
 To have the board open when you log in, tick **Launch at Login** in that menu. It is off until you do, and unticking it turns it off again; [docs/customization.md](docs/customization.md#launch-at-login) has the details.
 

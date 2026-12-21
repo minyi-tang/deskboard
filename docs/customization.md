@@ -185,6 +185,8 @@ The board has three places, and each panel is drawn for one of them: Needs you i
 - **Agents** is above the row of small panels when it is listed before all of them, and below the row otherwise.
 - **Today, Can wait and GitHub** appear in the row from left to right in the order you list them.
 
+On a screen turned on its side the three places are stacked (see [Screens](#screens)): Needs you runs the full width, at the top when it is first in the list and at the bottom otherwise. The other two rules are the same.
+
 ```toml
 [board]
 panels = ["github", "today", "can_wait", "agents", "needs_you"]
@@ -272,6 +274,18 @@ With `index = true`, the first search reads every log inside the window and late
 With `last_touched = true`, an item in Needs you gets one more line when a past Claude session inside `window_days` was clearly about the same thing: "Last touched Tue in <session title>, <repository>". An item with no clear match gets no line. This uses the index and no model, so it needs `index = true` and the Claude sessions source; the first refresh after it is switched on builds the index. The answers are kept for ten minutes in `last-touched.json` in the support folder, which only your user account can read; `last_touched = false` deletes that file.
 
 Raising `window_days` to a year works; expect the first search after that to take a while, because it reads a year of logs once.
+
+## Screens
+
+The board fills the screen it opened on, between the menu bar and the Dock, and fits itself again when that screen changes: a new resolution or scaling in System Settings > Displays, a display plugged in or taken away, or a display turned on its side.
+
+- **Size and resolution.** The board is drawn for a 1440 by 900 screen. A larger screen scales it up, to at most 1.35 times, and beyond that shows more rows; a smaller one scales it down, to no less than 0.8 times. Sizes are counted in the points macOS lays windows out in ("Looks like 2560 x 1440"), so a Retina display draws the same board, only sharper.
+- **A screen turned on its side.** On a screen taller than it is wide the panels are stacked: Needs you across the top, Agents under it, and Today, Can wait and GitHub in a row at the bottom. Turn the display back and the board goes back.
+- **More than one display.** The board stays on the display it opened on. While that display is unplugged, the board is on the one with the menu bar.
+
+If the board ever does not follow a change, click the Deskboard item in the menu bar and choose **Refit to Screen**: it fits the window to its screen again and lays the board out again.
+
+None of this is a `config.toml` setting.
 
 ## Launch at login
 

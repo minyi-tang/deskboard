@@ -30,7 +30,10 @@ from tests.page.conftest import BROWSER, PANEL_IDS
 
 # Width and height of the window. The Mac shell fills the screen, so these are screens:
 # two laptops, an external display, and the largest size the page scales up to.
-SIZES = ((1280, 720), (1440, 900), (1920, 1080), (2560, 1440))
+WIDE = ((1280, 720), (1440, 900), (1920, 1080), (2560, 1440))
+# The two external displays turned on their side: the page stacks its panels there.
+TALL = ((1080, 1920), (1440, 2560))
+SIZES = WIDE + TALL
 DESIGNED_FOR = (1440, 900)
 SCENARIOS = sorted(states.SCENARIOS)
 SHOTS = os.environ.get("DESKBOARD_PAGE_SHOTS")
@@ -194,7 +197,7 @@ def test_rows_left_out_for_want_of_room_are_counted(name, size, built, open_boar
 
 def test_a_larger_window_shows_more_rows(built, open_board):
     shown = []
-    for size in (SIZES[0], SIZES[-1]):
+    for size in (WIDE[0], WIDE[-1]):
         page_board = open_board(size)
         page_board.render(built["busy"])
         shown.append(sum(box["rows"] for box in page_board.page.evaluate(COUNTED)))
@@ -202,14 +205,17 @@ def test_a_larger_window_shows_more_rows(built, open_board):
 
 
 def test_a_window_that_changes_size_is_fitted_again(built, open_board):
-    """The screen changed under a board already drawn: it looks as if it had been opened there."""
+    """The screen changed under a board already drawn: it looks as if it had been opened there.
+
+    That holds for a screen turned on its side and back, which is a change of size like any other.
+    """
     fitted = (
         "(h) => Math.abs(document.getElementById('board').getBoundingClientRect().bottom - h) < 1"
     )
     for name in ("busy", "crowded"):
-        page_board = open_board(SIZES[-1])
+        page_board = open_board(WIDE[-1])
         page_board.render(built[name])
-        for size in (SIZES[0], SIZES[-1], SIZES[1]):
+        for size in (WIDE[0], TALL[-1], WIDE[-1], TALL[0], WIDE[1]):
             fresh = open_board(size)
             fresh.render(built[name])
             page_board.page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -218,6 +224,59 @@ def test_a_window_that_changes_size_is_fitted_again(built, open_board):
             assert problems(again) == [], (name, size)
             assert again["boxes"] == fresh.page.evaluate(MEASURE, PANEL_IDS)["boxes"], (name, size)
             assert page_board.page.evaluate(COUNTED) == fresh.page.evaluate(COUNTED), (name, size)
+
+
+# Whether the page stacked its panels, and how far it scaled itself.
+STACKED = "() => ({ tall: document.body.classList.contains('tall'), zoom: parseFloat(document.body.style.zoom) })"
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda size: "%dx%d" % size)
+def test_a_screen_taller_than_wide_stacks_the_panels(size, built, open_board):
+    """Wide: Needs you is a column beside the rest. Tall: it runs the full width above them."""
+    page_board = open_board(size)
+    page_board.render(built["busy"])
+    boxes = page_board.page.evaluate(MEASURE, PANEL_IDS)["boxes"]
+    stacked = page_board.page.evaluate(STACKED)
+    needs, agents, today, github = (boxes[n] for n in ("needs_you", "agents", "today", "github"))
+
+    def level(a, b):
+        """Two edges line up, to within the rounding of a scaled page."""
+        return abs(a - b) < 1
+
+    assert stacked["tall"] == (size in TALL)
+    assert 0.8 <= stacked["zoom"] <= 1.35
+    assert agents[3] <= today[1]
+    if size in TALL:
+        assert needs[3] <= agents[1]
+        assert level(needs[0], agents[0]) and level(needs[0], today[0])
+        assert level(needs[2], agents[2]) and level(needs[2], github[2])
+    else:
+        assert needs[2] <= agents[0]
+        assert level(needs[1], agents[1]) and level(needs[3], today[3])
+
+
+def test_refit_lays_the_board_out_again_and_reports_it(built, open_board):
+    """What "Refit to Screen" in the shell's menu calls: a fit gone wrong is put right, and the shell is told."""
+
+    def boxes(made):
+        return made.page.evaluate(MEASURE, PANEL_IDS)["boxes"]
+
+    for size in (WIDE[1], TALL[0]):
+        fresh, page_board = open_board(size), open_board(size)
+        for made in (fresh, page_board):
+            made.render(built["busy"])
+        page = page_board.page
+        page.evaluate(
+            "() => { document.body.style.zoom = 0.5; document.body.classList.toggle('tall'); }"
+        )
+        assert boxes(page_board) != boxes(fresh)
+        told = len(page_board.messages("rendered"))
+        page.evaluate("() => window.refit()")
+        assert boxes(page_board) == boxes(fresh)
+        assert page.evaluate(COUNTED) == fresh.page.evaluate(COUNTED)
+        reports = page_board.messages("rendered")
+        assert len(reports) == told + 1
+        assert (reports[-1]["width"], reports[-1]["height"]) == size
 
 
 # The tests below break the page on purpose, to prove a real break would be caught and named.
@@ -255,7 +314,7 @@ BREAKS = {
 @pytest.mark.parametrize("how", sorted(BREAKS))
 def test_a_broken_layout_fails_the_check_and_names_the_panel(how, built, open_board):
     damage, panel, fault = BREAKS[how]
-    size = SIZES[1]
+    size = WIDE[1]
     page_board = open_board(size)
     measured, found = measure(page_board, built["roomy"], size, config.THEMES[0])
     assert found == []
