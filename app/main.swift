@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var loginItem: NSMenuItem!
+    // The display the board was put on, by its number. After a screen is turned or the displays are rearranged the
+    // window's old frame can lie mostly on another one, and NSScreen.main is whichever has the keyboard, so neither
+    // says where the board belongs.
+    private var display: CGDirectDisplayID = 0
     private var timer: Timer?
     private var triageTimer: Timer?
     private var pageLoaded = false
@@ -47,7 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
 
-        let frame = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        // With no display connected yet, a frame to start from; screenChanged places the board when one comes.
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        display = screen.map(Self.number) ?? 0
+        let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         window = BoardWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -76,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Write End-of-Day Note Now", action: #selector(noteNow), keyEquivalent: "").target = self
         toggleItem = menu.addItem(withTitle: "Hide Board", action: #selector(toggle), keyEquivalent: "h")
         toggleItem.target = self
+        menu.addItem(withTitle: "Refit to Screen", action: #selector(refit), keyEquivalent: "").target = self
         loginItem = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         loginItem.target = self
         menu.addItem(.separator())
@@ -111,8 +119,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
+    private static func number(of screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    // Fill the board's own screen: the display it was put on, or the one with the menu bar while that display is
+    // away. The page hears the new size as a resize and lays itself out for it, stacked on a screen taller than wide.
+    private func fitToScreen() {
+        guard let screen = NSScreen.screens.first(where: { Self.number(of: $0) == display }) ?? NSScreen.screens.first
+        else { return }  // no display is connected
+        window.setFrame(screen.visibleFrame, display: true)
+    }
+
+    // A display was turned, resized, plugged in or taken away.
     @objc private func screenChanged() {
-        window.setFrame((NSScreen.main ?? NSScreen.screens[0]).visibleFrame, display: true)
+        fitToScreen()
+        // And once more a moment later, in case the Dock or the menu bar had not taken its new place yet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.fitToScreen() }
+    }
+
+    // "Refit to Screen" in the menu, for a board that did not follow a change by itself: the window is fitted to
+    // its screen again, and the page lays itself out again even if the window's size did not change.
+    @objc private func refit() {
+        fitToScreen()
+        if pageLoaded { web.evaluateJavaScript("window.refit && window.refit()", completionHandler: nil) }
     }
 
     @objc private func toggle() {

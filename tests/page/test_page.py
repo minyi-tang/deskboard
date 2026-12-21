@@ -560,9 +560,13 @@ PLACED = """(ids) => {
 SMALL = ("today", "can_wait", "github")
 
 
-def test_the_order_of_panels_places_them_and_none_leaves_the_window(built, page_board):
+@pytest.mark.parametrize("size", ((1440, 900), (1080, 1920)), ids=("wide", "tall"))
+def test_the_order_of_panels_places_them_and_none_leaves_the_window(size, built, open_board):
     """board.panels in any order: the documented placement, inside the window, no overlap."""
+    page_board = open_board(size)
     before = page_board.look()
+    # Needs you is beside the rest on a wide screen, and above or below them on one turned on its side.
+    side = 0 if size[0] > size[1] else 1
     for n, order in enumerate(itertools.permutations(config.PANELS)):
         theme = config.THEMES[n % len(config.THEMES)]
         cfg, warnings = config.from_dict({"board": {"panels": list(order), "theme": theme}})
@@ -584,7 +588,7 @@ def test_the_order_of_panels_places_them_and_none_leaves_the_window(built, page_
             apart = ar <= bl + 1 or br <= al + 1 or ab <= bt + 1 or bb <= at + 1
             assert apart, (order, a, b)
         needs_first = order[0] == "needs_you"
-        assert (boxes["needs_you"][0] < boxes["agents"][0]) == needs_first, order
+        assert (boxes["needs_you"][side] < boxes["agents"][side]) == needs_first, order
         agents_first = all(order.index("agents") < order.index(name) for name in SMALL)
         assert (boxes["agents"][1] < boxes["today"][1]) == agents_first, order
         row = sorted(SMALL, key=lambda name: boxes[name][0])

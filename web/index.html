@@ -177,6 +177,11 @@ section[hidden], .right[hidden], .bottom[hidden] { display: none; }
 main.no-needs { grid-template-columns: minmax(0, 1fr); }
 main.no-right { grid-template-columns: minmax(0, 1fr); }
 .right.no-agents .bottom { flex: 1 1 auto; }
+/* A screen turned on its side (body.tall, set by fit): the same three places, stacked. Needs you runs the full width
+   at the top, or at the bottom when board.panels puts it last; Agents and the row of small panels keep their shapes. */
+.tall main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 4fr) minmax(0, 5fr); }
+.tall.needs-last main { grid-template-rows: minmax(0, 5fr) minmax(0, 4fr); }
+.tall main.no-needs, .tall main.no-right { grid-template-rows: minmax(0, 1fr); }
 
 section { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 24px; padding: 20px 24px;
   background: rgba(var(--glass),0.07); border: 1px solid rgba(var(--edge),0.14);
@@ -1212,11 +1217,18 @@ function report() {
   bridge.postMessage({ rendered: { at: Date.now() / 1000, headline: state.headline, needs: (state.needsYou || []).length, agents: state.agents.total, overflow: overflow, fonts: Object.keys(customFonts).map((k) => k + ':' + customFonts[k].status), width: innerWidth, height: innerHeight } });
 }
 
-// The design is drawn for a 1440 by 900 canvas; larger screens scale it up, capped so text stays desk-sized.
-function fit() { document.body.style.zoom = Math.max(0.8, Math.min(1.35, Math.min(innerWidth / 1440, innerHeight / 860))); }
+// The design is drawn for a 1440 by 900 canvas, and for a screen turned on its side (taller than wide) a 960 by 1280
+// one with the panels stacked (body.tall). Larger screens scale it up, capped so text stays desk-sized.
+function fit() {
+  const tall = innerHeight > innerWidth;
+  document.body.classList.toggle('tall', tall);
+  document.body.style.zoom = Math.max(0.8, Math.min(1.35, tall ? Math.min(innerWidth / 960, innerHeight / 1280) : Math.min(innerWidth / 1440, innerHeight / 860)));
+}
 // With zoom applied, 100% height must be the unzoomed viewport divided by the zoom factor.
 function size() { const z = parseFloat(document.body.style.zoom) || 1; document.getElementById('board').style.height = (innerHeight / z) + 'px'; }
-addEventListener('resize', () => { fit(); size(); fitRows(); fitTodos(); fitNeeds(); });
+// Fit the board to the window as it is now. The Mac shell calls it from "Refit to Screen"; a resize calls it by itself.
+window.refit = function () { fit(); size(); fitRows(); fitTodos(); fitNeeds(); if (state) report(); };
+addEventListener('resize', window.refit);
 fit(); size();
 setInterval(paint, 30000);
 
